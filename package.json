@@ -1,0 +1,33 @@
+{
+  "name": "sb3c",
+  "version": "0.1.0",
+  "description": "Compiles Scratch projects into fast standalone executables",
+  "license": "GPL-3.0",
+  "type": "module",
+  "bin": {
+    "sb3c": "dist/sb3c.js"
+  },
+  "files": [
+    "dist",
+    "runtime"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/build.mjs && node test/run.mjs",
+    "bench": "node bench/run.mjs",
+    "format": "prettier --write \"**/*.{ts,mjs,cjs}\""
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2"
+  }
+}
