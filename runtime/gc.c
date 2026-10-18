@@ -1,0 +1,290 @@
+#include "sb_internal.h"
+
+#include <stdlib.h>
+
+#define GC_CHUNK_SIZE 65536u
+#define GC_CHUNK_MASK (~(uintptr_t)(GC_CHUNK_SIZE - 1))
+#define GC_CLASS_COUNT 12
+#define GC_LARGE_LIMIT 2048u
+
+typedef struct GcChunk {
+  struct GcChunk *next;
+  uint32_t cell_size;
+  uint32_t cell_count;
+  uint8_t *marks;
+  uint8_t *cells;
+} GcChunk;
+
+typedef struct GcFree {
+  struct GcFree *next;
+} GcFree;
+
+typedef struct GcLarge {
+  size_t size;
+  bool marked;
+} GcLarge;
+
+typedef struct GcRootRange {
+  const SbValue *values;
+  size_t count;
+} GcRootRange;
+
+static const uint32_t gc_class_sizes[GC_CLASS_COUNT] = {
+  32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 2048
+};
+
+static GcChunk *gc_chunks;
+static GcFree *gc_free[GC_CLASS_COUNT];
+
+static uintptr_t *gc_chunk_table;
+static size_t gc_chunk_table_cap;
+static size_t gc_chunk_count;
+
+static GcLarge **gc_large;
+static size_t gc_large_count;
+static size_t gc_large_cap;
+
+static GcRootRange *gc_roots;
+static size_t gc_root_count;
+static size_t gc_root_cap;
+
+static uintptr_t gc_heap_min = UINTPTR_MAX;
+static uintptr_t gc_heap_max;
+
+static size_t gc_bytes_since;
+static size_t gc_threshold = 16u << 20;
+static size_t gc_live_bytes;
+
+void *sb_stack_bottom;
+
+static void gc_table_insert(uintptr_t base) {
+  size_t mask = gc_chunk_table_cap - 1;
+  size_t slot = (base >> 16) & mask;
+  while (gc_chunk_table[slot]) {
+    slot = (slot + 1) & mask;
+  }
+  gc_chunk_table[slot] = base;
+}
+
+static void gc_table_add(uintptr_t base) {
+  if ((gc_chunk_count + 1) * 2 > gc_chunk_table_cap) {
+    size_t old_cap = gc_chunk_table_cap;
+    uintptr_t *old = gc_chunk_table;
+    gc_chunk_table_cap = old_cap ? old_cap * 2 : 256;
+    gc_chunk_table = calloc(gc_chunk_table_cap, sizeof(uintptr_t));
+    for (size_t i = 0; i < old_cap; i++) {
+      if (old[i]) {
+        gc_table_insert(old[i]);
+      }
+    }
+    free(old);
+  }
+  gc_table_insert(base);
+  gc_chunk_count++;
+}
+
+static GcChunk *gc_table_find(uintptr_t base) {
+  if (!gc_chunk_table_cap) {
+    return NULL;
+  }
+  size_t mask = gc_chunk_table_cap - 1;
+  size_t slot = (base >> 16) & mask;
+  while (gc_chunk_table[slot]) {
+    if (gc_chunk_table[slot] == base) {
+      return (GcChunk *)base;
+    }
+    slot = (slot + 1) & mask;
+  }
+  return NULL;
+}
+
+static void gc_note_range(uintptr_t lo, uintptr_t hi) {
+  if (lo < gc_heap_min) {
+    gc_heap_min = lo;
+  }
+  if (hi > gc_heap_max) {
+    gc_heap_max = hi;
+  }
+}
+
+static void gc_new_chunk(int cls) {
+  GcChunk *chunk = sb_aligned_alloc(GC_CHUNK_SIZE, GC_CHUNK_SIZE);
+  uint32_t cell_size = gc_class_sizes[cls];
+  // header, then one mark byte per cell, then the cells themselves
+  uint32_t usable = GC_CHUNK_SIZE - (uint32_t)sizeof(GcChunk);
+  uint32_t count = usable / (cell_size + 1);
+  uint32_t marks_size = (count + 15u) & ~15u;
+  while (sizeof(GcChunk) + marks_size + (size_t)count * cell_size > GC_CHUNK_SIZE) {
+    count--;
+  }
+  chunk->cell_size = cell_size;
+  chunk->cell_count = count;
+  chunk->marks = (uint8_t *)(chunk + 1);
+  chunk->cells = chunk->marks + marks_size;
+  memset(chunk->marks, 0, marks_size);
+  chunk->next = gc_chunks;
+  gc_chunks = chunk;
+  gc_table_add((uintptr_t)chunk);
+  gc_note_range((uintptr_t)chunk, (uintptr_t)chunk + GC_CHUNK_SIZE);
+  for (uint32_t i = count; i > 0; i--) {
+    GcFree *cell = (GcFree *)(chunk->cells + (size_t)(i - 1) * cell_size);
+    cell->next = gc_free[cls];
+    gc_free[cls] = cell;
+  }
+}
+
+static int gc_large_compare(const void *a, const void *b) {
+  uintptr_t x = (uintptr_t)(*(GcLarge *const *)a);
+  uintptr_t y = (uintptr_t)(*(GcLarge *const *)b);
+  return (x > y) - (x < y);
+}
+
+static void gc_mark_address(uintptr_t addr) {
+  if (addr < gc_heap_min || addr >= gc_heap_max) {
+    return;
+  }
+  GcChunk *chunk = gc_table_find(addr & GC_CHUNK_MASK);
+  if (chunk) {
+    uintptr_t cells = (uintptr_t)chunk->cells;
+    if (addr < cells) {
+      return;
+    }
+    size_t index = (addr - cells) / chunk->cell_size;
+    if (index < chunk->cell_count) {
+      chunk->marks[index] = 1;
+    }
+    return;
+  }
+  // maybe it points into one of the big standalone blocks
+  size_t lo = 0;
+  size_t hi = gc_large_count;
+  while (lo < hi) {
+    size_t mid = (lo + hi) / 2;
+    uintptr_t start = (uintptr_t)gc_large[mid];
+    if (addr < start) {
+      hi = mid;
+    } else if (addr >= start + sizeof(GcLarge) + gc_large[mid]->size) {
+      lo = mid + 1;
+    } else {
+      gc_large[mid]->marked = true;
+      return;
+    }
+  }
+}
+
+SB_INLINE void gc_mark_word(uint64_t word) {
+  if ((word >> 48) == 0xFFFE) {
+    word &= SB_PTR_MASK;
+  }
+  if (word >= gc_heap_min && word < gc_heap_max) {
+    gc_mark_address((uintptr_t)word);
+  }
+}
+
+void sb_gc_mark_range(const void *start, const void *end) {
+  uintptr_t lo = ((uintptr_t)start + 7u) & ~(uintptr_t)7u;
+  uintptr_t hi = (uintptr_t)end & ~(uintptr_t)7u;
+  for (uintptr_t p = lo; p < hi; p += 8) {
+    uint64_t word;
+    memcpy(&word, (const void *)p, sizeof(word));
+    gc_mark_word(word);
+  }
+}
+
+void sb_gc_mark_value(SbValue value) {
+  gc_mark_word(sb_bits(value));
+}
+
+void sb_gc_add_roots(const SbValue *values, size_t count) {
+  if (gc_root_count == gc_root_cap) {
+    gc_root_cap = gc_root_cap ? gc_root_cap * 2 : 16;
+    gc_roots = realloc(gc_roots, gc_root_cap * sizeof(GcRootRange));
+  }
+  gc_roots[gc_root_count].values = values;
+  gc_roots[gc_root_count].count = count;
+  gc_root_count++;
+}
+
+static void gc_sweep(void) {
+  for (int cls = 0; cls < GC_CLASS_COUNT; cls++) {
+    gc_free[cls] = NULL;
+  }
+  gc_live_bytes = 0;
+  for (GcChunk *chunk = gc_chunks; chunk; chunk = chunk->next) {
+    int cls = 0;
+    while (gc_class_sizes[cls] != chunk->cell_size) {
+      cls++;
+    }
+    for (uint32_t i = chunk->cell_count; i > 0; i--) {
+      uint32_t index = i - 1;
+      if (chunk->marks[index]) {
+        chunk->marks[index] = 0;
+        gc_live_bytes += chunk->cell_size;
+      } else {
+        GcFree *cell = (GcFree *)(chunk->cells + (size_t)index * chunk->cell_size);
+        cell->next = gc_free[cls];
+        gc_free[cls] = cell;
+      }
+    }
+  }
+  size_t kept = 0;
+  for (size_t i = 0; i < gc_large_count; i++) {
+    GcLarge *large = gc_large[i];
+    if (large->marked) {
+      large->marked = false;
+      gc_live_bytes += large->size;
+      gc_large[kept++] = large;
+    } else {
+      free(large);
+    }
+  }
+  gc_large_count = kept;
+}
+
+__attribute__((noinline)) void sb_gc_collect(void) {
+  // push every callee saved register into this frame so the scan can see them
+  __builtin_unwind_init();
+
+  qsort(gc_large, gc_large_count, sizeof(GcLarge *), gc_large_compare);
+
+  for (size_t i = 0; i < gc_root_count; i++) {
+    sb_gc_mark_range(gc_roots[i].values, gc_roots[i].values + gc_roots[i].count);
+  }
+  sb_runtime_mark_roots();
+  gc_sweep();
+
+  gc_bytes_since = 0;
+  gc_threshold = gc_live_bytes;
+  if (gc_threshold < (16u << 20)) {
+    gc_threshold = 16u << 20;
+  }
+}
+
+void *sb_gc_alloc(size_t size) {
+  gc_bytes_since += size;
+  if (SB_UNLIKELY(gc_bytes_since > gc_threshold)) {
+    sb_gc_collect();
+  }
+  if (size > GC_LARGE_LIMIT) {
+    GcLarge *large = malloc(sizeof(GcLarge) + size);
+    large->size = size;
+    large->marked = false;
+    if (gc_large_count == gc_large_cap) {
+      gc_large_cap = gc_large_cap ? gc_large_cap * 2 : 64;
+      gc_large = realloc(gc_large, gc_large_cap * sizeof(GcLarge *));
+    }
+    gc_large[gc_large_count++] = large;
+    gc_note_range((uintptr_t)large, (uintptr_t)large + sizeof(GcLarge) + size);
+    return large + 1;
+  }
+  int cls = 0;
+  while (gc_class_sizes[cls] < size) {
+    cls++;
+  }
+  if (SB_UNLIKELY(!gc_free[cls])) {
+    gc_new_chunk(cls);
+  }
+  GcFree *cell = gc_free[cls];
+  gc_free[cls] = cell->next;
+  return cell;
+}
