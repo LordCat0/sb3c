@@ -1,0 +1,99 @@
+#include "sb_internal.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+void *sb_aligned_alloc(size_t align, size_t size) {
+#if defined(_WIN32)
+  return _aligned_malloc(size, align);
+#else
+  void *out = NULL;
+  if (posix_memalign(&out, align, size) != 0) {
+    return NULL;
+  }
+  return out;
+#endif
+}
+
+static void print_usage(const char *name) {
+  printf("usage: %s [options]\n", name);
+  printf("  --headless          run without opening a window\n");
+  printf("  --exit-when-done    quit once every script has finished\n");
+  printf("  --frames <n>        quit after n frames\n");
+  printf("  --fast-forward      skip idle time instead of sleeping\n");
+  printf("  --print-say         print say and think bubbles to stdout\n");
+  printf("  --turbo             start in turbo mode\n");
+  printf("  --fps <n>           override the frame rate\n");
+  printf("  --seed <n>          seed for pick random\n");
+}
+
+int sb_main(int argc, char **argv) {
+  volatile char stack_marker = 0;
+  sb_stack_bottom = (void *)&stack_marker;
+
+  uint64_t max_frames = 0;
+  uint64_t seed = (uint64_t)time(NULL) ^ ((uint64_t)clock() << 32);
+  double framerate = sb_project.framerate;
+  sb_rt.turbo = sb_project.turbo;
+
+  for (int i = 1; i < argc; i++) {
+    const char *arg = argv[i];
+    if (strcmp(arg, "--headless") == 0) {
+      sb_rt.headless = true;
+    } else if (strcmp(arg, "--exit-when-done") == 0) {
+      sb_rt.exit_when_done = true;
+    } else if (strcmp(arg, "--fast-forward") == 0) {
+      sb_rt.fast_forward = true;
+    } else if (strcmp(arg, "--print-say") == 0) {
+      sb_rt.print_say = true;
+    } else if (strcmp(arg, "--turbo") == 0) {
+      sb_rt.turbo = true;
+    } else if (strcmp(arg, "--frames") == 0 && i + 1 < argc) {
+      max_frames = strtoull(argv[++i], NULL, 10);
+    } else if (strcmp(arg, "--fps") == 0 && i + 1 < argc) {
+      framerate = strtod(argv[++i], NULL);
+    } else if (strcmp(arg, "--seed") == 0 && i + 1 < argc) {
+      seed = strtoull(argv[++i], NULL, 10);
+    } else if (strcmp(arg, "--help") == 0) {
+      print_usage(argv[0]);
+      return 0;
+    }
+  }
+
+  if (!(framerate > 0)) {
+    framerate = 30;
+  }
+  sb_rt.step_time = 1000.0 / framerate;
+  sb_rt.threads = calloc(1, sizeof(SbThreadList));
+  sb_random_seed(seed);
+  sb_list_limit = sb_project.list_limit > 0 ? (size_t)sb_project.list_limit : (size_t)-1;
+  sb_coro_main_init(&sb_rt.main_coro);
+  sb_watchdog_start();
+  sb_targets_init();
+  sb_render_init();
+  sb_audio_init();
+
+  sb_green_flag();
+
+  double next_frame = sb_clock_ms();
+  while (!sb_rt.quit) {
+    sb_runtime_step();
+    sb_render_frame();
+    if (sb_rt.exit_when_done && sb_rt.threads->len == 0) {
+      break;
+    }
+    if (max_frames && sb_rt.frame >= max_frames) {
+      break;
+    }
+    next_frame += sb_rt.step_time;
+    double now = sb_clock_ms();
+    if (next_frame > now) {
+      sb_sleep_ms(next_frame - now);
+    } else if (now - next_frame > sb_rt.step_time) {
+      // way behind, no point trying to catch up
+      next_frame = now;
+    }
+  }
+  return 0;
+}
