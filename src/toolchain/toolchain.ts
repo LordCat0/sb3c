@@ -1,0 +1,164 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export interface BuildOptions {
+  compiler: string | null;
+  optimization: string;
+  output: string;
+  debug: boolean;
+  verbose: boolean;
+  extraFlags: string[];
+}
+
+export class ToolchainError extends Error {}
+
+export class Toolchain {
+  private readonly options: BuildOptions;
+  private readonly compiler: string;
+  private readonly runtimeDir: string;
+
+  constructor(options: BuildOptions) {
+    this.options = options;
+    this.compiler = Toolchain.findCompiler(options.compiler);
+    this.runtimeDir = Toolchain.findRuntime();
+  }
+
+  private static works(command: string): boolean {
+    const result = spawnSync(command, ['--version'], { stdio: 'ignore' });
+    return result.status === 0;
+  }
+
+  private static findCompiler(requested: string | null): string {
+    const candidates = [
+      requested,
+      process.env.SB3C_CC,
+      process.env.CC,
+      'gcc',
+      'clang',
+      'cc'
+    ];
+    for (const candidate of candidates) {
+      if (candidate && Toolchain.works(candidate)) {
+        return candidate;
+      }
+    }
+    throw new ToolchainError(
+      'no C compiler found, install gcc or clang or point --cc at one'
+    );
+  }
+
+  private static findRuntime(): string {
+    const here = dirname(fileURLToPath(import.meta.url));
+    for (const candidate of [
+      join(here, '..', 'runtime'),
+      join(here, '..', '..', 'runtime')
+    ]) {
+      if (existsSync(join(candidate, 'sb.h'))) {
+        return resolve(candidate);
+      }
+    }
+    throw new ToolchainError('the sb3c runtime folder is missing');
+  }
+
+  // the flags that keep floating point maths identical to javascript
+  private flags(): string[] {
+    const flags = [
+      '-std=gnu11',
+      `-${this.options.optimization}`,
+      '-fno-math-errno',
+      '-fno-trapping-math',
+      '-ffp-contract=off',
+      '-fno-strict-aliasing',
+      '-fomit-frame-pointer',
+      `-I${this.runtimeDir}`
+    ];
+    if (this.options.debug) {
+      flags.push('-g');
+    }
+    flags.push(...this.options.extraFlags);
+    return flags;
+  }
+
+  private run(args: string[]): void {
+    if (this.options.verbose) {
+      console.error(`${this.compiler} ${args.join(' ')}`);
+    }
+    const result = spawnSync(this.compiler, args, { encoding: 'utf8' });
+    if (result.status !== 0) {
+      throw new ToolchainError(
+        `the C compiler failed:\n${result.stderr || result.stdout}`
+      );
+    }
+  }
+
+  // runtime objects only get rebuilt when the sources or flags change
+  private runtimeObjects(): string[] {
+    const sources = readdirSync(this.runtimeDir)
+      .filter((name) => name.endsWith('.c'))
+      .sort();
+    const headers = readdirSync(this.runtimeDir)
+      .filter((name) => name.endsWith('.h'))
+      .sort();
+    const hash = createHash('sha256');
+    hash.update(
+      execFileSync(this.compiler, ['--version'], { encoding: 'utf8' })
+    );
+    hash.update(this.flags().join(' '));
+    for (const name of [...sources, ...headers]) {
+      hash.update(name);
+      hash.update(readFileSync(join(this.runtimeDir, name)));
+    }
+    const cacheRoot =
+      process.env.SB3C_CACHE ?? join(homedir(), '.cache', 'sb3c');
+    const cacheDir = join(cacheRoot, hash.digest('hex').slice(0, 20));
+    mkdirSync(cacheDir, { recursive: true });
+
+    const objects: string[] = [];
+    for (const name of sources) {
+      const object = join(cacheDir, name.replace(/\.c$/, '.o'));
+      objects.push(object);
+      if (existsSync(object)) {
+        continue;
+      }
+      const partial = `${object}.${process.pid}.tmp`;
+      this.run([
+        ...this.flags(),
+        '-c',
+        join(this.runtimeDir, name),
+        '-o',
+        partial
+      ]);
+      renameSync(partial, object);
+    }
+    return objects;
+  }
+
+  build(source: string, keepSource: string | null): void {
+    const workDir = join(tmpdir(), `sb3c-${process.pid}-${Date.now()}`);
+    mkdirSync(workDir, { recursive: true });
+    const sourcePath = keepSource ?? join(workDir, 'project.c');
+    writeFileSync(sourcePath, source);
+    const objects = this.runtimeObjects();
+    this.run([
+      ...this.flags(),
+      '-w',
+      sourcePath,
+      ...objects,
+      '-o',
+      this.options.output,
+      '-lm',
+      '-lpthread'
+    ]);
+  }
+}
