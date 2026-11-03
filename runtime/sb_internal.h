@@ -132,7 +132,7 @@ void sb_green_flag(void);
 
 void sb_start_hats(int hat, int32_t match, SbTarget *only, SbThreadRefs *out);
 bool sb_thread_ref_listed(SbThreadRef ref);
-void sb_wait_threads(SbThreadRefs *refs, bool warp, bool count_done);
+void sb_wait_threads(SbThreadRefs *refs, bool warp);
 void sb_stop_for_target(SbTarget *target, SbThread *except);
 void sb_promise_wait(int kind, double until, int64_t handle, bool warp);
 void sb_runtime_stop_all(void);

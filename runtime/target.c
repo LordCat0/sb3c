@@ -719,7 +719,7 @@ static void backdrop_changed(bool wait, bool warp) {
   SbThread *self = sb_rt.active;
   if (wait && self) {
     sb_start_hats(SB_HAT_BACKDROP, id, NULL, &self->refs);
-    sb_wait_threads(&self->refs, warp, true);
+    sb_wait_threads(&self->refs, warp);
   } else {
     sb_start_hats(SB_HAT_BACKDROP, id, NULL, NULL);
   }
@@ -749,7 +749,7 @@ void sb_set_size(SbTarget *self, double size) {
   double min_scale = fmin(1, fmax(5 / width, 5 / height));
   double max_scale = fmin((1.5 * sb_project.stage_width) / width, (1.5 * sb_project.stage_height) / height);
   double scale = size / 100;
-  if (sb_project.misc_limits) {
+  if (sb_project.misc_limits && width > 0 && height > 0) {
     // written this way so NaN falls through just like it does in javascript
     scale = scale < min_scale ? min_scale : (scale > max_scale ? max_scale : scale);
   }
@@ -900,12 +900,13 @@ void sb_say_for(SbTarget *self, SbValue message, double seconds, bool think, boo
   }
 }
 
+// the scratch timer ticks between frames
 double sb_timer(void) {
-  return (sb_clock_ms() - sb_rt.timer_start) / 1000.0;
+  return (sb_rt.current_msecs - sb_rt.timer_start) / 1000.0;
 }
 
 void sb_reset_timer(void) {
-  sb_rt.timer_start = sb_clock_ms();
+  sb_rt.timer_start = sb_rt.current_msecs;
 }
 
 double sb_mouse_x(void) {

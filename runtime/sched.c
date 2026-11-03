@@ -514,7 +514,7 @@ void sb_wait(double seconds, bool warp) {
   }
 }
 
-void sb_wait_threads(SbThreadRefs *refs, bool warp, bool count_done) {
+void sb_wait_threads(SbThreadRefs *refs, bool warp) {
   SbThread *self = sb_rt.active;
   if (!self) {
     return;
@@ -524,9 +524,8 @@ void sb_wait_threads(SbThreadRefs *refs, bool warp, bool count_done) {
     bool all_waiting = true;
     for (size_t i = 0; i < refs->len; i++) {
       SbThreadRef ref = refs->items[i];
-      // backdrop waits also count finished threads that are still in the list
-      bool active = count_done ? sb_thread_ref_listed(ref) : thread_ref_active(ref);
-      if (active) {
+      // finished threads still count probably
+      if (sb_thread_ref_listed(ref)) {
         waiting = true;
         uint8_t status = ref.thread->status;
         if (status != SB_STATUS_PROMISE_WAIT && status != SB_STATUS_YIELD_TICK && status != SB_STATUS_DONE) {
@@ -578,7 +577,7 @@ void sb_broadcast_id_and_wait(int32_t id, bool warp) {
     return;
   }
   sb_start_hats(SB_HAT_BROADCAST, id, NULL, &self->refs);
-  sb_wait_threads(&self->refs, warp, false);
+  sb_wait_threads(&self->refs, warp);
 }
 
 void sb_broadcast_and_wait(SbValue message, bool warp) {

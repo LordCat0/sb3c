@@ -47,6 +47,8 @@ int sb_main(int argc, char **argv) {
       sb_rt.fast_forward = true;
     } else if (strcmp(arg, "--print-say") == 0) {
       sb_rt.print_say = true;
+      // whoever is listening wants each line right away
+      setvbuf(stdout, NULL, _IOLBF, 0);
     } else if (strcmp(arg, "--turbo") == 0) {
       sb_rt.turbo = true;
     } else if (strcmp(arg, "--frames") == 0 && i + 1 < argc) {

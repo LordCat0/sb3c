@@ -696,8 +696,18 @@ bool sb_str_contains_ci(const SbString *hay, const SbString *needle) {
   return false;
 }
 
+// blank text is not really zero, except tabs, which the scratch forgets to trim iirc
 static bool value_is_blank(SbValue v) {
-  return sb_is_str(v) && sb_str_is_blank(sb_as_str(v));
+  if (!sb_is_str(v)) {
+    return false;
+  }
+  const SbString *s = sb_as_str(v);
+  for (uint32_t i = 0; i < s->len; i++) {
+    if ((s->chars[i] >= '0' && s->chars[i] <= '9') || s->chars[i] == '\t') {
+      return false;
+    }
+  }
+  return true;
 }
 
 double sb_compare(SbValue a, SbValue b) {
