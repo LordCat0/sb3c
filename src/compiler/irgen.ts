@@ -420,7 +420,7 @@ export class IrGenerator {
         ),
         argIds: IrGenerator.parseJsonArray(mutation.argumentids).map(String),
         argDefaults: IrGenerator.parseJsonArray(mutation.argumentdefaults).map(
-          String
+          (value) => IrGenerator.scalar(value)
         ),
         body: [],
         defined: true,
@@ -875,7 +875,9 @@ export class IrGenerator {
 
   private callArguments(block: Sb3Block, procedure: Procedure): Expr[] {
     return procedure.argIds.map((id, index) => {
-      if (block.inputs?.[id]) {
+      // an input with nothing plugged in falls back to the default too
+      const input = block.inputs?.[id];
+      if (input && input[1] !== null && input[1] !== undefined) {
         return this.input(block, id);
       }
       return Ir.constant(procedure.argDefaults[index] ?? '');

@@ -99,7 +99,7 @@ export interface Procedure {
   warp: boolean;
   argNames: string[];
   argIds: string[];
-  argDefaults: string[];
+  argDefaults: Array<string | number | boolean>;
   body: Stmt[];
   defined: boolean;
   index: number;

@@ -70,7 +70,11 @@ export class Types {
   }
 
   static ofString(value: string): number {
-    if (Number.isNaN(Number(value)) || value.trim() === '') {
+    if (Number.isNaN(Number(value))) {
+      return Ty.STR_NAN;
+    }
+    // blank text never counts as a number, unless a tab sneaks in (a scratch website quirk)
+    if (value.trim() === '' && !value.includes('\t')) {
       return Ty.STR_NAN;
     }
     return Ty.STR_NUM;
