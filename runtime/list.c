@@ -31,7 +31,6 @@ void sb_list_copy(SbList *dst, const SbList *src) {
     memcpy(dst->items, src->items, src->len * sizeof(SbValue));
   }
   dst->len = src->len;
-  dst->version++;
 }
 
 // turns any value into a zero based slot, or -1 when it points nowhere
@@ -75,13 +74,11 @@ void sb_list_replace_slow(SbList *list, SbValue index, SbValue item) {
     return;
   }
   list->items[i] = item;
-  list->version++;
 }
 
 static void list_remove(SbList *list, size_t i) {
   memmove(list->items + i, list->items + i + 1, (list->len - i - 1) * sizeof(SbValue));
   list->len--;
-  list->version++;
 }
 
 void sb_list_delete(SbList *list, SbValue index) {
@@ -122,7 +119,6 @@ void sb_list_insert(SbList *list, SbValue index, SbValue item) {
   if (list->len > sb_list_limit) {
     list->len--;
   }
-  list->version++;
 }
 
 double sb_list_index_of(const SbList *list, SbValue item) {

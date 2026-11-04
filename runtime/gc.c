@@ -11,13 +11,20 @@ typedef struct GcChunk {
   struct GcChunk *next;
   uint32_t cell_size;
   uint32_t cell_count;
+  // cells that survived the last collection
+  uint32_t live;
   uint8_t *marks;
   uint8_t *cells;
 } GcChunk;
 
-typedef struct GcFree {
-  struct GcFree *next;
-} GcFree;
+typedef struct GcClass {
+  uint8_t *bump;
+  uint8_t *limit;
+  GcChunk *current;
+  uint32_t cursor;
+  GcChunk *chunks;
+  GcChunk *pending;
+} GcClass;
 
 typedef struct GcLarge {
   size_t size;
@@ -33,8 +40,9 @@ static const uint32_t gc_class_sizes[GC_CLASS_COUNT] = {
   32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 2048
 };
 
-static GcChunk *gc_chunks;
-static GcFree *gc_free[GC_CLASS_COUNT];
+static GcClass gc_classes[GC_CLASS_COUNT];
+static GcChunk *gc_spare_chunks;
+static uint8_t gc_class_of[(GC_LARGE_LIMIT >> 4) + 1];
 
 static uintptr_t *gc_chunk_table;
 static size_t gc_chunk_table_cap;
@@ -107,8 +115,7 @@ static void gc_note_range(uintptr_t lo, uintptr_t hi) {
   }
 }
 
-static void gc_new_chunk(int cls) {
-  GcChunk *chunk = sb_aligned_alloc(GC_CHUNK_SIZE, GC_CHUNK_SIZE);
+static void gc_chunk_setup(GcChunk *chunk, int cls) {
   uint32_t cell_size = gc_class_sizes[cls];
   // header, then one mark byte per cell, then the cells themselves
   uint32_t usable = GC_CHUNK_SIZE - (uint32_t)sizeof(GcChunk);
@@ -119,17 +126,51 @@ static void gc_new_chunk(int cls) {
   }
   chunk->cell_size = cell_size;
   chunk->cell_count = count;
+  chunk->live = 0;
   chunk->marks = (uint8_t *)(chunk + 1);
   chunk->cells = chunk->marks + marks_size;
   memset(chunk->marks, 0, marks_size);
-  chunk->next = gc_chunks;
-  gc_chunks = chunk;
-  gc_table_add((uintptr_t)chunk);
-  gc_note_range((uintptr_t)chunk, (uintptr_t)chunk + GC_CHUNK_SIZE);
-  for (uint32_t i = count; i > 0; i--) {
-    GcFree *cell = (GcFree *)(chunk->cells + (size_t)(i - 1) * cell_size);
-    cell->next = gc_free[cls];
-    gc_free[cls] = cell;
+  chunk->next = gc_classes[cls].chunks;
+  gc_classes[cls].chunks = chunk;
+}
+
+static GcChunk *gc_new_chunk(int cls) {
+  GcChunk *chunk = gc_spare_chunks;
+  if (chunk) {
+    gc_spare_chunks = chunk->next;
+  } else {
+    chunk = sb_aligned_alloc(GC_CHUNK_SIZE, GC_CHUNK_SIZE);
+    gc_table_add((uintptr_t)chunk);
+    gc_note_range((uintptr_t)chunk, (uintptr_t)chunk + GC_CHUNK_SIZE);
+  }
+  gc_chunk_setup(chunk, cls);
+  return chunk;
+}
+
+static void gc_refill(int cls) {
+  GcClass *class = &gc_classes[cls];
+  for (;;) {
+    GcChunk *chunk = class->current;
+    if (chunk && class->cursor < chunk->cell_count) {
+      uint32_t count = chunk->cell_count;
+      uint8_t *first = memchr(chunk->marks + class->cursor, 0, count - class->cursor);
+      if (first) {
+        uint32_t begin = (uint32_t)(first - chunk->marks);
+        uint8_t *taken = memchr(first, 1, count - begin);
+        uint32_t finish = taken ? (uint32_t)(taken - chunk->marks) : count;
+        class->bump = chunk->cells + (size_t)begin * chunk->cell_size;
+        class->limit = chunk->cells + (size_t)finish * chunk->cell_size;
+        class->cursor = finish;
+        return;
+      }
+    }
+    if (class->pending) {
+      class->current = class->pending;
+      class->pending = class->pending->next;
+    } else {
+      class->current = gc_new_chunk(cls);
+    }
+    class->cursor = 0;
   }
 }
 
@@ -150,8 +191,9 @@ static void gc_mark_address(uintptr_t addr) {
       return;
     }
     size_t index = (addr - cells) / chunk->cell_size;
-    if (index < chunk->cell_count) {
+    if (index < chunk->cell_count && !chunk->marks[index]) {
       chunk->marks[index] = 1;
+      chunk->live++;
     }
     return;
   }
@@ -205,27 +247,41 @@ void sb_gc_add_roots(const SbValue *values, size_t count) {
   gc_root_count++;
 }
 
-static void gc_sweep(void) {
+static void gc_clear_marks(void) {
   for (int cls = 0; cls < GC_CLASS_COUNT; cls++) {
-    gc_free[cls] = NULL;
+    for (GcChunk *chunk = gc_classes[cls].chunks; chunk; chunk = chunk->next) {
+      memset(chunk->marks, 0, chunk->cell_count);
+      chunk->live = 0;
+    }
   }
+}
+
+// no cell gets touched here
+static void gc_sweep(void) {
   gc_live_bytes = 0;
-  for (GcChunk *chunk = gc_chunks; chunk; chunk = chunk->next) {
-    int cls = 0;
-    while (gc_class_sizes[cls] != chunk->cell_size) {
-      cls++;
-    }
-    for (uint32_t i = chunk->cell_count; i > 0; i--) {
-      uint32_t index = i - 1;
-      if (chunk->marks[index]) {
-        chunk->marks[index] = 0;
-        gc_live_bytes += chunk->cell_size;
+  for (int cls = 0; cls < GC_CLASS_COUNT; cls++) {
+    GcClass *class = &gc_classes[cls];
+    GcChunk *kept = NULL;
+    GcChunk *chunk = class->chunks;
+    while (chunk) {
+      GcChunk *next = chunk->next;
+      if (chunk->live == 0) {
+        chunk->cell_count = 0;
+        chunk->next = gc_spare_chunks;
+        gc_spare_chunks = chunk;
       } else {
-        GcFree *cell = (GcFree *)(chunk->cells + (size_t)index * chunk->cell_size);
-        cell->next = gc_free[cls];
-        gc_free[cls] = cell;
+        gc_live_bytes += (size_t)chunk->live * chunk->cell_size;
+        chunk->next = kept;
+        kept = chunk;
       }
+      chunk = next;
     }
+    class->chunks = kept;
+    class->pending = kept;
+    class->current = NULL;
+    class->cursor = 0;
+    class->bump = NULL;
+    class->limit = NULL;
   }
   size_t kept = 0;
   for (size_t i = 0; i < gc_large_count; i++) {
@@ -246,6 +302,7 @@ __attribute__((noinline)) void sb_gc_collect(void) {
   __builtin_unwind_init();
 
   qsort(gc_large, gc_large_count, sizeof(GcLarge *), gc_large_compare);
+  gc_clear_marks();
 
   for (size_t i = 0; i < gc_root_count; i++) {
     sb_gc_mark_range(gc_roots[i].values, gc_roots[i].values + gc_roots[i].count);
@@ -277,14 +334,22 @@ void *sb_gc_alloc(size_t size) {
     gc_note_range((uintptr_t)large, (uintptr_t)large + sizeof(GcLarge) + size);
     return large + 1;
   }
-  int cls = 0;
-  while (gc_class_sizes[cls] < size) {
-    cls++;
+  if (SB_UNLIKELY(!gc_class_of[1])) {
+    // first call, work out which class each size rounds up to
+    int cls = 0;
+    for (uint32_t slot = 0; slot <= (GC_LARGE_LIMIT >> 4); slot++) {
+      while (gc_class_sizes[cls] < (slot << 4)) {
+        cls++;
+      }
+      gc_class_of[slot] = (uint8_t)(cls + 1);
+    }
   }
-  if (SB_UNLIKELY(!gc_free[cls])) {
-    gc_new_chunk(cls);
+  int cls = gc_class_of[(size + 15u) >> 4] - 1;
+  GcClass *class = &gc_classes[cls];
+  if (SB_UNLIKELY(class->bump == class->limit)) {
+    gc_refill(cls);
   }
-  GcFree *cell = gc_free[cls];
-  gc_free[cls] = cell->next;
+  void *cell = class->bump;
+  class->bump += gc_class_sizes[cls];
   return cell;
 }

@@ -22,6 +22,7 @@ static void print_usage(const char *name) {
   printf("  --exit-when-done    quit once every script has finished\n");
   printf("  --frames <n>        quit after n frames\n");
   printf("  --fast-forward      skip idle time instead of sleeping\n");
+  printf("  --no-frame-limit    run frames back to back on the real clock\n");
   printf("  --print-say         print say and think bubbles to stdout\n");
   printf("  --turbo             start in turbo mode\n");
   printf("  --fps <n>           override the frame rate\n");
@@ -33,6 +34,7 @@ int sb_main(int argc, char **argv) {
   sb_stack_bottom = (void *)&stack_marker;
 
   uint64_t max_frames = 0;
+  bool unlimited = false;
   uint64_t seed = (uint64_t)time(NULL) ^ ((uint64_t)clock() << 32);
   double framerate = sb_project.framerate;
   sb_rt.turbo = sb_project.turbo;
@@ -45,6 +47,8 @@ int sb_main(int argc, char **argv) {
       sb_rt.exit_when_done = true;
     } else if (strcmp(arg, "--fast-forward") == 0) {
       sb_rt.fast_forward = true;
+    } else if (strcmp(arg, "--no-frame-limit") == 0) {
+      unlimited = true;
     } else if (strcmp(arg, "--print-say") == 0) {
       sb_rt.print_say = true;
       // whoever is listening wants each line right away
@@ -90,7 +94,9 @@ int sb_main(int argc, char **argv) {
     }
     next_frame += sb_rt.step_time;
     double now = sb_clock_ms();
-    if (next_frame > now) {
+    if (unlimited) {
+      next_frame = now;
+    } else if (next_frame > now) {
       sb_sleep_ms(next_frame - now);
     } else if (now - next_frame > sb_rt.step_time) {
       // way behind, no point trying to catch up

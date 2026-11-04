@@ -107,7 +107,9 @@ SB_INLINE double sb_to_num(SbValue v) {
 // same cast for something already known to be a plain double
 SB_INLINE double sb_nan0(double d) {
   if (SB_UNLIKELY(d != d)) {
-    return sb_zero_cold();
+    // the empty asm stops this from being removed in optimization
+    __asm__ volatile("");
+    return 0.0;
   }
   return d;
 }
@@ -182,12 +184,26 @@ double sb_random_dd(double low, double high);
 double sb_random_unit(void);
 double sb_tan(double degrees);
 
+double sb_mod_slow(double n, double modulus);
+
+// whole numbers can skip the slow floating point remainder
 SB_INLINE double sb_mod(double n, double modulus) {
-  double result = fmod(n, modulus);
-  if (result / modulus < 0) {
-    result += modulus;
+  if (SB_LIKELY(fabs(n) < 9007199254740992.0 && fabs(modulus) < 9007199254740992.0)) {
+    int64_t whole_n = (int64_t)n;
+    int64_t whole_m = (int64_t)modulus;
+    if (SB_LIKELY((double)whole_n == n && (double)whole_m == modulus && whole_m != 0)) {
+      int64_t result = whole_n % whole_m;
+      if (result == 0) {
+        // javascript keeps the sign of the left side on a zero remainder
+        return copysign(0.0, n);
+      }
+      if ((result ^ whole_m) < 0) {
+        result += whole_m;
+      }
+      return (double)result;
+    }
   }
-  return result;
+  return sb_mod_slow(n, modulus);
 }
 
 // javascript flavored Math.round, halves go up and tiny negatives keep their sign
@@ -267,7 +283,6 @@ void sb_list_copy(SbList *dst, const SbList *src);
 
 SB_INLINE void sb_list_clear(SbList *list) {
   list->len = 0;
-  list->version++;
 }
 
 SB_INLINE void sb_list_push(SbList *list, SbValue item) {
@@ -280,7 +295,6 @@ SB_INLINE void sb_list_push(SbList *list, SbValue item) {
   }
   list->items[len] = item;
   list->len = len + 1;
-  list->version++;
 }
 
 // index is already a number here
@@ -292,6 +306,20 @@ SB_INLINE SbValue sb_list_get(const SbList *list, double index) {
   return sb_str(&sb_str_empty);
 }
 
+SB_INLINE SbValue sb_list_last(const SbList *list) {
+  size_t len = list->len;
+  if (SB_LIKELY(len > 0)) {
+    return list->items[len - 1];
+  }
+  return sb_str(&sb_str_empty);
+}
+
+SB_INLINE void sb_list_pop(SbList *list) {
+  if (SB_LIKELY(list->len > 0)) {
+    list->len--;
+    }
+}
+
 SB_INLINE double sb_list_get_num(const SbList *list, double index) {
   uint64_t i = (uint64_t)sb_d2i(index) - 1;
   if (SB_LIKELY(i < list->len)) {
@@ -300,12 +328,20 @@ SB_INLINE double sb_list_get_num(const SbList *list, double index) {
   return 0.0;
 }
 
+// for lists that only ever hold numbers, NaN may come back as is
+SB_INLINE double sb_list_get_raw(const SbList *list, double index) {
+  uint64_t i = (uint64_t)sb_d2i(index) - 1;
+  if (SB_LIKELY(i < list->len)) {
+    return list->items[i].d;
+  }
+  return 0.0;
+}
+
 SB_INLINE void sb_list_replace(SbList *list, double index, SbValue item) {
   uint64_t i = (uint64_t)sb_d2i(index) - 1;
   if (SB_LIKELY(i < list->len)) {
     list->items[i] = item;
-    list->version++;
-  }
+    }
 }
 
 SB_INLINE SbValue sb_list_get_any(const SbList *list, SbValue index) {
@@ -354,14 +390,22 @@ typedef struct SbScriptInfo {
   uint32_t stack_hint;
 } SbScriptInfo;
 
+enum {
+  SB_ASSET_NONE,
+  SB_ASSET_BITMAP,
+  SB_ASSET_VECTOR,
+  SB_ASSET_SOUND
+};
+
 typedef struct SbCostumeInfo {
   SbString *name;
   int32_t asset;
   int32_t kind;
+  // rotation center and size in stage units
   double center_x;
   double center_y;
+  // image pixels per stage unit
   double resolution;
-  // size in stage units, measured by the compiler
   double width;
   double height;
 } SbCostumeInfo;
@@ -462,6 +506,7 @@ typedef struct SbProjectInfo {
   int32_t asset_count;
   const SbAssetInfo *assets;
   const uint8_t *asset_data;
+  int32_t font_asset;
   // these are configured from the CLI
   double framerate;
   int32_t stage_width;

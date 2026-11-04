@@ -828,6 +828,14 @@ double sb_random(SbValue from, SbValue to) {
   return sb_random_num(sb_to_num(from), sb_to_num(to), value_is_int(from) && value_is_int(to));
 }
 
+double sb_mod_slow(double n, double modulus) {
+  double result = fmod(n, modulus);
+  if (result / modulus < 0) {
+    result += modulus;
+  }
+  return result;
+}
+
 double sb_tan(double degrees) {
   double angle = fmod(degrees, 360.0);
   if (angle == -270.0 || angle == 90.0) {
