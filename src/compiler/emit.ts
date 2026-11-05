@@ -67,6 +67,8 @@ export class FunctionEmitter {
   private readonly lines: string[] = [];
   private readonly cache = new Map<Variable, CachedVariable>();
   private readonly callFlags = new WeakMap<Expr, boolean>();
+  // locals known to hold a NaN free number right now, and the name to read them by
+  private clean = new Map<string, string>();
   private indent = 1;
   private temps = 0;
   private frameIds = 0;
@@ -355,6 +357,7 @@ export class FunctionEmitter {
   }
 
   private reloadOne(variable: Variable, cached: CachedVariable): void {
+    this.clean.delete(cached.local);
     this.line(
       `${cached.local} = ${this.storage(variable)}${cached.isNum ? '.d' : ''};`
     );
@@ -435,6 +438,23 @@ export class FunctionEmitter {
     this.controlDepth--;
   }
 
+  // runs an emitter for a C block and sorts out which NaN facts are still true after it
+  private scoped(loop: boolean, emit: () => void): void {
+    const outer = this.clean;
+    // a loop body can be entered from its own tail, so it starts out knowing nothing
+    this.clean = loop ? new Map() : new Map(outer);
+    emit();
+    const inner = this.clean;
+    this.clean = new Map();
+    if (!loop) {
+      for (const [local, name] of outer) {
+        if (inner.get(local) === name) {
+          this.clean.set(local, name);
+        }
+      }
+    }
+  }
+
   private statement(stmt: Stmt): void {
     switch (stmt.kind) {
       case 'set_var':
@@ -485,11 +505,11 @@ export class FunctionEmitter {
         break;
       case 'if':
         this.open(`if (${this.bool(stmt.condition)}) {`);
-        this.nested(stmt.then);
+        this.scoped(false, () => this.nested(stmt.then));
         if (stmt.otherwise.length > 0) {
           this.close('} else {');
           this.indent++;
-          this.nested(stmt.otherwise);
+          this.scoped(false, () => this.nested(stmt.otherwise));
         }
         this.close();
         break;
@@ -497,19 +517,25 @@ export class FunctionEmitter {
         this.repeat(stmt.times, stmt.body);
         break;
       case 'forever':
-        this.open('for (;;) {');
-        this.nested(stmt.body);
-        this.loopYield();
-        this.close();
+        this.scoped(true, () => {
+          this.open('for (;;) {');
+          this.nested(stmt.body);
+          this.loopYield();
+          this.close();
+        });
         break;
       case 'while':
-        this.whileLoop(stmt.condition, stmt.until, stmt.body);
+        this.scoped(true, () =>
+          this.whileLoop(stmt.condition, stmt.until, stmt.body)
+        );
         break;
       case 'for_each':
-        this.forEach(stmt.variable, stmt.count, stmt.body);
+        this.scoped(true, () =>
+          this.forEach(stmt.variable, stmt.count, stmt.body)
+        );
         break;
       case 'wait_until':
-        this.waitUntil(stmt.condition);
+        this.scoped(true, () => this.waitUntil(stmt.condition));
         break;
       case 'stop_script':
         this.leave(null);
@@ -539,6 +565,20 @@ export class FunctionEmitter {
     } else {
       this.line(`${target} = ${this.val(value)};`);
     }
+    this.wrote(variable, (value.ty & Ty.NAN) === 0);
+  }
+
+  // a cached variable just changed, so whatever we knew about it is stale
+  private wrote(variable: Variable, isClean: boolean): void {
+    const cached = this.cache.get(variable);
+    if (!cached || !cached.isNum) {
+      return;
+    }
+    if (isClean) {
+      this.clean.set(cached.local, cached.local);
+    } else {
+      this.clean.delete(cached.local);
+    }
   }
 
   private changeVariable(variable: Variable, value: Expr): void {
@@ -546,11 +586,22 @@ export class FunctionEmitter {
     const delta = this.num(value);
     if (Types.isNum(variable.ty)) {
       const target = cached ? cached.local : `${this.storage(variable)}.d`;
-      if (variable.ty & Ty.NAN) {
+      const known = cached ? this.clean.get(cached.local) : undefined;
+      if (known !== undefined) {
+        this.line(`${target} = ${known} + ${delta};`);
+      } else if (variable.ty & Ty.NAN) {
         this.line(`${target} = sb_nan0(${target}) + ${delta};`);
       } else {
         this.line(`${target} += ${delta};`);
       }
+      // only opposite infinities can turn a sum into NaN
+      const sum = Types.add(
+        Types.toNumber(variable.ty),
+        Types.toNumber(value.ty),
+        false,
+        false
+      );
+      this.wrote(variable, (sum & Ty.NAN) === 0);
       return;
     }
     const target = cached ? cached.local : this.storage(variable);
@@ -559,8 +610,14 @@ export class FunctionEmitter {
 
   private listDelete(list: List, index: Expr): void {
     const ref = this.listRef(list);
+    const last =
+      (index.kind === 'const' && index.value === 'last') ||
+      (index.kind === 'list_length' && index.list === list);
     if (index.kind === 'const' && index.value === 'all') {
       this.line(`sb_list_clear(${ref});`);
+    } else if (last) {
+      // deleting the last item is how scratch projects pop a stack
+      this.line(`sb_list_pop(${ref});`);
     } else if (Types.isNum(index.ty)) {
       this.line(`sb_list_delete_at(${ref}, ${this.raw(index)});`);
     } else {
@@ -577,12 +634,14 @@ export class FunctionEmitter {
     } else {
       count = `sb_repeat_count(${this.num(times)})`;
     }
-    this.open(
-      `for (int64_t ${counter} = ${count}; ${counter} > 0; ${counter}--) {`
-    );
-    this.nested(body);
-    this.loopYield();
-    this.close();
+    this.scoped(true, () => {
+      this.open(
+        `for (int64_t ${counter} = ${count}; ${counter} > 0; ${counter}--) {`
+      );
+      this.nested(body);
+      this.loopYield();
+      this.close();
+    });
   }
 
   private whileLoop(condition: Expr, until: boolean, body: Stmt[]): void {
@@ -625,6 +684,7 @@ export class FunctionEmitter {
         `${cached ? cached.local : this.storage(variable)} = sb_num(${index});`
       );
     }
+    this.wrote(variable, true);
     this.nested(body);
     this.loopYield();
     this.close();
@@ -734,16 +794,18 @@ export class FunctionEmitter {
         );
       }
       const savedDepth = this.controlDepth;
-      this.open('{');
-      this.frame = inner;
-      this.controlDepth = 0;
-      this.block(proc.body);
-      this.frame = frame;
-      this.controlDepth = savedDepth;
-      if (inner.exitUsed) {
-        this.line(`${inner.exitLabel}: ;`);
-      }
-      this.close();
+      this.scoped(false, () => {
+        this.open('{');
+        this.frame = inner;
+        this.controlDepth = 0;
+        this.block(proc.body);
+        this.frame = frame;
+        this.controlDepth = savedDepth;
+        if (inner.exitUsed) {
+          this.line(`${inner.exitLabel}: ;`);
+        }
+        this.close();
+      });
       if (!wantResult || !proc.returns) {
         return empty;
       }
@@ -861,10 +923,28 @@ export class FunctionEmitter {
     if (expr.kind === 'const') {
       return FunctionEmitter.literal(FunctionEmitter.constNumber(expr.value));
     }
+    if (expr.kind === 'list_item' && Types.isNum(expr.index.ty)) {
+      // a list of nothing but numbers can skip the text checks
+      const ref = this.listRef(expr.list);
+      if (!Types.isNum(expr.list.ty)) {
+        return `sb_list_get_num(${ref}, ${this.raw(expr.index)})`;
+      }
+      const item = `sb_list_get_raw(${ref}, ${this.raw(expr.index)})`;
+      return expr.list.ty & Ty.NAN ? `sb_nan0(${item})` : item;
+    }
     const code = this.expression(expr);
     switch (code.rep) {
       case 'num':
-        return code.nan ? `sb_nan0(${code.code})` : code.code;
+        if (!code.nan) {
+          return code.code;
+        }
+        if (expr.kind === 'var' && this.cache.has(expr.variable)) {
+          // scrub the NaN out once and remember the clean copy for later reads
+          const name = this.temp('num', `sb_nan0(${code.code})`);
+          this.clean.set(code.code, name);
+          return name;
+        }
+        return `sb_nan0(${code.code})`;
       case 'bool':
         return `(double)${code.code}`;
       case 'str':
@@ -982,6 +1062,10 @@ export class FunctionEmitter {
         const variable = expr.variable;
         const cached = this.cache.get(variable);
         if (Types.isNum(variable.ty)) {
+          const known = cached ? this.clean.get(cached.local) : undefined;
+          if (known !== undefined) {
+            return { code: known, rep: 'num', nan: false };
+          }
           return FunctionEmitter.number(
             cached ? cached.local : `${this.storage(variable)}.d`,
             variable.ty
@@ -998,6 +1082,16 @@ export class FunctionEmitter {
           this.frame.args[expr.index] ?? FunctionEmitter.number('0.0', Ty.ZERO)
         );
       case 'list_item':
+        if (
+          expr.index.kind === 'list_length' &&
+          expr.index.list === expr.list
+        ) {
+          return {
+            code: `sb_list_last(${this.listRef(expr.list)})`,
+            rep: 'val',
+            nan: false
+          };
+        }
         if (Types.isNum(expr.index.ty)) {
           return {
             code: `sb_list_get(${this.listRef(expr.list)}, ${this.raw(expr.index)})`,

@@ -254,6 +254,24 @@ export class Types {
     return out;
   }
 
+  // a number times itself can never be negative or NaN
+  static square(ty: number): number {
+    let out = 0;
+    if (ty & (Ty.POS_INT | Ty.NEG_INT)) {
+      out |= Ty.POS_INT | Ty.POS_INF;
+    }
+    if (ty & Ty.FRAC) {
+      out |= Ty.POS_FRAC | Ty.POS_INT | Ty.ZERO | Ty.POS_INF;
+    }
+    if (ty & Ty.ANY_ZERO) {
+      out |= Ty.ZERO;
+    }
+    if (ty & Ty.INF) {
+      out |= Ty.POS_INF;
+    }
+    return out;
+  }
+
   // safeDivisor means a literal divisor with a magnitude of at least 1
   static div(left: number, right: number, safeDivisor: boolean): number {
     let out = 0;

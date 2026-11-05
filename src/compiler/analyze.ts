@@ -35,6 +35,7 @@ export class Analyzer {
   run(): void {
     this.markVariants();
     this.collectBodies();
+    this.foldConstants();
     this.settleExactness();
     this.inferTypes();
     this.summarize();
@@ -122,6 +123,101 @@ export class Analyzer {
         if (proc.variants[0].used || proc.variants[1].used) {
           this.bodies.push({ proc, stmts: proc.body, predicate: null });
         }
+      }
+    }
+  }
+
+  // constants: text typed into number slots becomes a real number right away
+
+  // the scratch number cast, where anything odd lands on zero
+  private static cast(expr: Expr): void {
+    if (expr.kind !== 'const') {
+      return;
+    }
+    const value = Number(expr.value);
+    expr.value = Number.isNaN(value) ? 0 : value;
+  }
+
+  // only for text that reads the same as its number, so nothing can tell the difference
+  private static castCanonical(expr: Expr): void {
+    if (
+      expr.kind === 'const' &&
+      typeof expr.value === 'string' &&
+      Analyzer.canonical(expr.value)
+    ) {
+      expr.value = Number(expr.value);
+    }
+  }
+
+  private static castRuntimeArgs(params: string, args: Expr[]): void {
+    let index = 0;
+    for (const letter of params) {
+      if (letter === 'T' || letter === 'W') {
+        continue;
+      }
+      const arg = args[index++];
+      if (letter === 'n') {
+        Analyzer.cast(arg);
+      }
+    }
+  }
+
+  private foldConstants(): void {
+    const visitExpr = (expr: Expr): void => {
+      switch (expr.kind) {
+        case 'binary':
+          Analyzer.cast(expr.left);
+          Analyzer.cast(expr.right);
+          break;
+        case 'mathop':
+          Analyzer.cast(expr.operand);
+          break;
+        case 'letter_of':
+          Analyzer.cast(expr.index);
+          break;
+        case 'compare':
+          Analyzer.castCanonical(expr.left);
+          Analyzer.castCanonical(expr.right);
+          break;
+        case 'list_item':
+          Analyzer.castCanonical(expr.index);
+          break;
+        case 'runtime':
+          Analyzer.castRuntimeArgs(expr.spec.params, expr.args);
+          break;
+        default:
+          break;
+      }
+    };
+    for (const body of this.bodies) {
+      Analyzer.eachStmt(body.stmts, (stmt) => {
+        switch (stmt.kind) {
+          case 'change_var':
+            Analyzer.cast(stmt.value);
+            break;
+          case 'repeat':
+            Analyzer.cast(stmt.times);
+            break;
+          case 'for_each':
+            Analyzer.castCanonical(stmt.count);
+            break;
+          case 'list_delete':
+          case 'list_insert':
+          case 'list_replace':
+            Analyzer.castCanonical(stmt.index);
+            break;
+          case 'runtime':
+            Analyzer.castRuntimeArgs(stmt.spec.params, stmt.args);
+            break;
+          default:
+            break;
+        }
+        for (const expr of Ir.stmtExprs(stmt)) {
+          Analyzer.eachExpr(expr, visitExpr);
+        }
+      });
+      if (body.predicate) {
+        Analyzer.eachExpr(body.predicate, visitExpr);
       }
     }
   }
@@ -372,6 +468,15 @@ export class Analyzer {
     return Number.isNaN(value) ? 0 : value;
   }
 
+  private static sameSource(left: Expr, right: Expr): boolean {
+    if (left.kind === 'var' && right.kind === 'var') {
+      return left.variable === right.variable;
+    }
+    return (
+      left.kind === 'arg' && right.kind === 'arg' && left.index === right.index
+    );
+  }
+
   private static isSmall(expr: Expr): boolean {
     const value = Analyzer.constNumber(expr);
     return value !== null && Math.abs(value) < 1e290;
@@ -439,6 +544,9 @@ export class Analyzer {
               Analyzer.isSmall(expr.right)
             );
           case 'mul':
+            if (Analyzer.sameSource(expr.left, expr.right)) {
+              return Types.square(left);
+            }
             return Types.mul(
               left,
               right,
