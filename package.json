@@ -22,7 +22,9 @@
     "node": ">=20"
   },
   "dependencies": {
-    "fflate": "^0.8.4"
+    "@resvg/resvg-js": "^2.6.2",
+    "fflate": "^0.8.4",
+    "scratch-render-fonts": "^1.0.262"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

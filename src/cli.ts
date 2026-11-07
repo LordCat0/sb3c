@@ -1,5 +1,7 @@
 import { basename, extname } from 'node:path';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { AssetPacker } from './assets/assets';
+import { SvgRasterizer } from './assets/svg';
 import { Analyzer } from './compiler/analyze';
 import { CodeGenerator, type CodegenOptions } from './compiler/cgen';
 import { IrGenerator } from './compiler/irgen';
@@ -126,11 +128,24 @@ class Cli {
     for (const warning of program.warnings) {
       console.error(`warning: ${warning}`);
     }
-    const source = new CodeGenerator(program, this.codegen, null).generate();
+    const assets = new AssetPacker(program, loaded.files);
+    assets.pack();
+    // speech bubbles and monitors need a font to write with
+    const fontPath = SvgRasterizer.fontPath('NotoSans-Medium.ttf');
+    const fontAsset = fontPath ? assets.extra(readFileSync(fontPath)) : -1;
+    for (const warning of assets.warnings) {
+      console.error(`warning: ${warning}`);
+    }
+    const source = new CodeGenerator(
+      program,
+      this.codegen,
+      assets,
+      fontAsset
+    ).generate();
     if (this.emitC) {
       writeFileSync(this.emitC, source);
     }
-    new Toolchain(this.build).build(source, null);
+    new Toolchain(this.build).build(source, assets.data());
     return 0;
   }
 }

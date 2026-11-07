@@ -19,8 +19,13 @@ export interface CodegenOptions {
 export interface AssetSlot {
   asset: number;
   kind: number;
+  // size and rotation center in stage units
   width: number;
   height: number;
+  centerX: number;
+  centerY: number;
+  // image pixels per stage unit
+  resolution: number;
 }
 
 export interface AssetTable {
@@ -74,15 +79,19 @@ export class CodeGenerator {
   private readonly options: CodegenOptions;
   private readonly assets: AssetTable | null;
   private readonly pool = new StringPool();
+  // index of the font used for speech bubbles and monitors, or -1 when there is none
+  private readonly fontAsset: number;
 
   constructor(
     program: Program,
     options: CodegenOptions,
-    assets: AssetTable | null
+    assets: AssetTable | null,
+    fontAsset = -1
   ) {
     this.program = program;
     this.options = options;
     this.assets = assets;
+    this.fontAsset = fontAsset;
   }
 
   generate(): string {
@@ -149,6 +158,18 @@ export class CodeGenerator {
     ].join('\n');
   }
 
+  private static emptySlot(resolution: number): AssetSlot {
+    return {
+      asset: -1,
+      kind: 0,
+      width: 0,
+      height: 0,
+      centerX: 0,
+      centerY: 0,
+      resolution
+    };
+  }
+
   private static scriptName(script: Script): string {
     return `sb_s${script.sprite.index}_${script.index}`;
   }
@@ -172,19 +193,16 @@ export class CodeGenerator {
     const out: string[] = [];
 
     const costumes = sprite.costumes.map((costume, index) => {
-      const slot = this.assets?.costume(id, index) ?? {
-        asset: -1,
-        kind: 0,
-        width: 0,
-        height: 0
-      };
+      const slot =
+        this.assets?.costume(id, index) ??
+        CodeGenerator.emptySlot(costume.bitmapResolution);
       const fields = [
         this.pool.string(costume.name),
         slot.asset,
         slot.kind,
-        FunctionEmitter.literal(costume.rotationCenterX),
-        FunctionEmitter.literal(costume.rotationCenterY),
-        FunctionEmitter.literal(costume.bitmapResolution),
+        FunctionEmitter.literal(slot.centerX),
+        FunctionEmitter.literal(slot.centerY),
+        FunctionEmitter.literal(slot.resolution),
         FunctionEmitter.literal(slot.width),
         FunctionEmitter.literal(slot.height)
       ];
@@ -195,12 +213,7 @@ export class CodeGenerator {
     );
 
     const sounds = sprite.sounds.map((sound, index) => {
-      const slot = this.assets?.sound(id, index) ?? {
-        asset: -1,
-        kind: 0,
-        width: 0,
-        height: 0
-      };
+      const slot = this.assets?.sound(id, index) ?? CodeGenerator.emptySlot(1);
       return `  {${this.pool.string(sound.name)}, ${slot.asset}, ${slot.kind}}`;
     });
     out.push(CodeGenerator.array('SbSoundInfo', `sb_sounds${id}`, sounds));
@@ -381,6 +394,7 @@ export class CodeGenerator {
     out.push(
       `  .asset_data = ${entries.length > 0 ? 'sb_asset_data' : 'NULL'},`
     );
+    out.push(`  .font_asset = ${this.fontAsset},`);
     out.push(`  .framerate = ${FunctionEmitter.literal(options.framerate)},`);
     out.push(`  .stage_width = ${options.stageWidth},`);
     out.push(`  .stage_height = ${options.stageHeight},`);

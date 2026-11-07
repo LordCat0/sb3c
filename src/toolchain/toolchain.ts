@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -144,21 +145,69 @@ export class Toolchain {
     return objects;
   }
 
-  build(source: string, keepSource: string | null): void {
+  // the asset blob rides along as an assembly file that just includes the raw bytes
+  private static assetSource(blobPath: string): string {
+    return [
+      '#if defined(__APPLE__)',
+      '  .section __DATA,__const',
+      '  .globl _sb_asset_data',
+      '  .p2align 4',
+      '_sb_asset_data:',
+      '#elif defined(_WIN32)',
+      '  .section .rdata,"dr"',
+      '  .globl sb_asset_data',
+      '  .p2align 4',
+      'sb_asset_data:',
+      '#else',
+      '  .section .rodata',
+      '  .globl sb_asset_data',
+      '  .p2align 4',
+      'sb_asset_data:',
+      '#endif',
+      `  .incbin ${JSON.stringify(blobPath)}`,
+      '#if defined(__linux__)',
+      '  .section .note.GNU-stack,"",%progbits',
+      '#endif',
+      ''
+    ].join('\n');
+  }
+
+  build(source: string, assets: Uint8Array | null): void {
     const workDir = join(tmpdir(), `sb3c-${process.pid}-${Date.now()}`);
     mkdirSync(workDir, { recursive: true });
-    const sourcePath = keepSource ?? join(workDir, 'project.c');
-    writeFileSync(sourcePath, source);
-    const objects = this.runtimeObjects();
-    this.run([
-      ...this.flags(),
-      '-w',
-      sourcePath,
-      ...objects,
-      '-o',
-      this.options.output,
-      '-lm',
-      '-lpthread'
-    ]);
+    try {
+      const sourcePath = join(workDir, 'project.c');
+      writeFileSync(sourcePath, source);
+      const inputs = [sourcePath];
+      if (assets && assets.length > 0) {
+        const blobPath = join(workDir, 'assets.bin');
+        const assetPath = join(workDir, 'assets.S');
+        writeFileSync(blobPath, assets);
+        writeFileSync(assetPath, Toolchain.assetSource(blobPath));
+        inputs.push(assetPath);
+      }
+      const objects = this.runtimeObjects();
+      this.run([
+        ...this.flags(),
+        '-w',
+        ...inputs,
+        ...objects,
+        '-o',
+        this.options.output,
+        ...this.libraries()
+      ]);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }
+
+  private libraries(): string[] {
+    if (process.platform === 'win32') {
+      return ['-lgdi32', '-luser32', '-lwinmm', '-lole32'];
+    }
+    if (process.platform === 'darwin') {
+      return ['-lm', '-lpthread'];
+    }
+    return ['-lm', '-lpthread', '-ldl'];
   }
 }
