@@ -275,6 +275,7 @@ static void refs_push(SbThreadRefs *refs, SbThread *thread) {
 }
 
 void sb_stop_for_target(SbTarget *target, SbThread *except) {
+  sb_ask_cancel_target(target);
   SbThreadList *threads = sb_rt.threads;
   for (size_t i = 0; i < threads->len; i++) {
     SbThread *thread = threads->items[i];

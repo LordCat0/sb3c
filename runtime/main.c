@@ -1,4 +1,4 @@
-#include "sb_internal.h"
+#include "render.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +27,8 @@ static void print_usage(const char *name) {
   printf("  --turbo             start in turbo mode\n");
   printf("  --fps <n>           override the frame rate\n");
   printf("  --seed <n>          seed for pick random\n");
+  printf("  --scale <n>         pixels per stage unit, 2 unless told otherwise\n");
+  printf("  --screenshot <file> save a png of the stage when the program ends\n");
 }
 
 int sb_main(int argc, char **argv) {
@@ -34,6 +36,7 @@ int sb_main(int argc, char **argv) {
   sb_stack_bottom = (void *)&stack_marker;
 
   uint64_t max_frames = 0;
+  const char *screenshot = NULL;
   bool unlimited = false;
   uint64_t seed = (uint64_t)time(NULL) ^ ((uint64_t)clock() << 32);
   double framerate = sb_project.framerate;
@@ -61,6 +64,12 @@ int sb_main(int argc, char **argv) {
       framerate = strtod(argv[++i], NULL);
     } else if (strcmp(arg, "--seed") == 0 && i + 1 < argc) {
       seed = strtoull(argv[++i], NULL, 10);
+    } else if (strcmp(arg, "--scale") == 0 && i + 1 < argc) {
+      sb_render.scale = (int32_t)strtol(argv[++i], NULL, 10);
+    } else if (strcmp(arg, "--screenshot") == 0 && i + 1 < argc) {
+      screenshot = argv[++i];
+    } else if (strcmp(arg, "--no-renderer") == 0) {
+      sb_rt.no_renderer = true;
     } else if (strcmp(arg, "--help") == 0) {
       print_usage(argv[0]);
       return 0;
@@ -103,5 +112,10 @@ int sb_main(int argc, char **argv) {
       next_frame = now;
     }
   }
+  if (screenshot && !sb_render_screenshot(screenshot)) {
+    fprintf(stderr, "could not write %s\n", screenshot);
+    return 1;
+  }
+  sb_window_close();
   return 0;
 }

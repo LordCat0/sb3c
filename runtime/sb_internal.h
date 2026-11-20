@@ -109,6 +109,7 @@ typedef struct SbRuntime {
   bool headless;
   bool fast_forward;
   bool print_say;
+  bool no_renderer;
   bool exit_when_done;
   bool quit;
   bool screen_dirty;
@@ -172,7 +173,8 @@ enum {
   SB_KEY_UP = 3,
   SB_KEY_RIGHT = 4,
   SB_KEY_DOWN = 5,
-  SB_KEY_ENTER = 6
+  SB_KEY_ENTER = 6,
+  SB_KEY_BACKSPACE = 8
 };
 
 #define SB_MAX_KEYS_DOWN 32
@@ -181,6 +183,9 @@ typedef struct SbInput {
   double mouse_x;
   double mouse_y;
   bool mouse_down;
+  // mouse X and Y
+  double client_x;
+  double client_y;
   // special keys use the small codes above, everything else is its uppercase letter
   uint32_t keys_down[SB_MAX_KEYS_DOWN];
   int key_count;
@@ -201,9 +206,13 @@ void sb_audio_init(void);
 void sb_audio_stop_target(SbTarget *target);
 bool sb_audio_handle_playing(int64_t handle);
 void sb_ask_cancel_all(void);
+void sb_ask_cancel_target(SbTarget *target);
+bool sb_str_equals_ascii(const SbString *s, const char *text);
 bool sb_ask_answered(int64_t handle);
 uint32_t sb_key_from_value(SbValue key);
 void sb_input_key(uint32_t key, bool down);
-void sb_input_mouse(double x, double y, int button_change);
+void sb_input_forget(SbTarget *target);
+void sb_set_xy_forced(SbTarget *self, double x, double y);
+void sb_pen_line(SbTarget *target, double x0, double y0, double x1, double y1);
 
 #endif

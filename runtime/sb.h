@@ -563,6 +563,7 @@ typedef struct SbTarget {
   bool visible;
   bool draggable;
   bool disposed;
+  bool dragging;
   bool transform_dirty;
   uint8_t rotation_style;
   int32_t current_costume;

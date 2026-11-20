@@ -269,6 +269,7 @@ void sb_target_dispose(SbTarget *target) {
   sb_target_list_remove(&sb_rt.targets, target);
   sb_bubble_clear(target);
   sb_audio_stop_target(target);
+  sb_input_forget(target);
   sb_render_target_disposed(target);
   if (target->visible) {
     sb_request_redraw();
@@ -317,7 +318,7 @@ void sb_create_clone_of_self(SbTarget *self) {
   clone->volume = self->volume;
   memcpy(clone->effects, self->effects, sizeof(self->effects));
   clone->effect_mask = self->effect_mask;
-  pen_defaults(&clone->pen);
+  clone->pen = self->pen;
   memcpy(clone->vars, self->vars, (size_t)sprite->var_count * sizeof(SbValue));
   for (int32_t l = 0; l < sprite->list_count; l++) {
     sb_list_copy(&clone->lists[l], &self->lists[l]);
@@ -394,6 +395,24 @@ static void target_changed(SbTarget *self) {
 }
 
 void sb_set_xy(SbTarget *self, double x, double y) {
+  if (self->is_stage) {
+    return;
+  }
+  if (sb_project.fencing) {
+    sb_render_fence(self, &x, &y);
+  }
+  double old_x = self->x;
+  double old_y = self->y;
+  self->x = x;
+  self->y = y;
+  if (self->pen.down) {
+    sb_pen_line(self, old_x, old_y, x, y);
+  }
+  target_changed(self);
+}
+
+// used while someone drags a sprite around, the pen stays out of it
+void sb_set_xy_forced(SbTarget *self, double x, double y) {
   if (self->is_stage) {
     return;
   }
@@ -655,7 +674,7 @@ static int32_t costume_by_name(const SbSpriteInfo *sprite, const SbString *name)
   return -1;
 }
 
-static bool str_equals_ascii(const SbString *s, const char *text) {
+bool sb_str_equals_ascii(const SbString *s, const char *text) {
   size_t len = strlen(text);
   if (s->len != len) {
     return false;
@@ -680,15 +699,15 @@ static void set_costume_any(SbTarget *target, SbValue requested, bool stage) {
     sb_set_costume_index(target, (double)index);
     return;
   }
-  if (str_equals_ascii(name, stage ? "next backdrop" : "next costume")) {
+  if (sb_str_equals_ascii(name, stage ? "next backdrop" : "next costume")) {
     sb_set_costume_index(target, (double)target->current_costume + 1);
     return;
   }
-  if (str_equals_ascii(name, stage ? "previous backdrop" : "previous costume")) {
+  if (sb_str_equals_ascii(name, stage ? "previous backdrop" : "previous costume")) {
     sb_set_costume_index(target, (double)target->current_costume - 1);
     return;
   }
-  if (stage && str_equals_ascii(name, "random backdrop")) {
+  if (stage && sb_str_equals_ascii(name, "random backdrop")) {
     int32_t count = target->sprite->costume_count;
     if (count > 1) {
       // any backdrop except the one already showing
@@ -944,22 +963,22 @@ uint32_t sb_key_from_value(SbValue key) {
     }
   }
   SbString *name = sb_to_str(key);
-  if (str_equals_ascii(name, "space")) {
+  if (sb_str_equals_ascii(name, "space")) {
     return SB_KEY_SPACE;
   }
-  if (str_equals_ascii(name, "left arrow")) {
+  if (sb_str_equals_ascii(name, "left arrow")) {
     return SB_KEY_LEFT;
   }
-  if (str_equals_ascii(name, "up arrow")) {
+  if (sb_str_equals_ascii(name, "up arrow")) {
     return SB_KEY_UP;
   }
-  if (str_equals_ascii(name, "right arrow")) {
+  if (sb_str_equals_ascii(name, "right arrow")) {
     return SB_KEY_RIGHT;
   }
-  if (str_equals_ascii(name, "down arrow")) {
+  if (sb_str_equals_ascii(name, "down arrow")) {
     return SB_KEY_DOWN;
   }
-  if (str_equals_ascii(name, "enter")) {
+  if (sb_str_equals_ascii(name, "enter")) {
     return SB_KEY_ENTER;
   }
   if (name->len == 0) {
@@ -984,7 +1003,7 @@ uint32_t sb_key_upper(uint32_t c) {
 }
 
 bool sb_key_pressed(SbValue key) {
-  if (sb_is_str(key) && str_equals_ascii(sb_as_str(key), "any")) {
+  if (sb_is_str(key) && sb_str_equals_ascii(sb_as_str(key), "any")) {
     return sb_input.key_count > 0;
   }
   uint32_t code = sb_key_from_value(key);
