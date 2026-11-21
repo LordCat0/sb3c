@@ -319,6 +319,8 @@ void sb_create_clone_of_self(SbTarget *self) {
   memcpy(clone->effects, self->effects, sizeof(self->effects));
   clone->effect_mask = self->effect_mask;
   clone->pen = self->pen;
+  clone->sound_pitch = self->sound_pitch;
+  clone->sound_pan = self->sound_pan;
   memcpy(clone->vars, self->vars, (size_t)sprite->var_count * sizeof(SbValue));
   for (int32_t l = 0; l < sprite->list_count; l++) {
     sb_list_copy(&clone->lists[l], &self->lists[l]);

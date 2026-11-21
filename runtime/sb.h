@@ -583,6 +583,8 @@ typedef struct SbTarget {
   uint32_t thread_refs;
   double tempo;
   double video_transparency;
+  double sound_pitch;
+  double sound_pan;
 } SbTarget;
 
 extern SbTarget *sb_stage;
