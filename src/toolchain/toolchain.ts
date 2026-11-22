@@ -203,10 +203,22 @@ export class Toolchain {
 
   private libraries(): string[] {
     if (process.platform === 'win32') {
-      return ['-lgdi32', '-luser32', '-lwinmm', '-lole32'];
+      return ['-mwindows', '-lgdi32', '-luser32', '-lwinmm', '-lole32'];
     }
     if (process.platform === 'darwin') {
-      return ['-lm', '-lpthread'];
+      const frameworks = [
+        'Cocoa',
+        'QuartzCore',
+        'CoreGraphics',
+        'CoreFoundation',
+        'CoreAudio',
+        'AudioToolbox'
+      ];
+      return [
+        '-lm',
+        '-lpthread',
+        ...frameworks.flatMap((name) => ['-framework', name])
+      ];
     }
     return ['-lm', '-lpthread', '-ldl'];
   }
