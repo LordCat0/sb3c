@@ -150,6 +150,13 @@ static void quad_finish(SbQuad *quad, double direction, double scale_x, double s
   double rotation = ((270.0 - direction) * SB_PI) / 180.0;
   double c = cos(rotation);
   double s = sin(rotation);
+  if (fabs(c) < 1e-12) {
+    c = 0;
+    s = s < 0 ? -1 : 1;
+  } else if (fabs(s) < 1e-12) {
+    s = 0;
+    c = c < 0 ? -1 : 1;
+  }
   double size_x = (quad->skin_width * scale_x) / 100.0;
   double size_y = (quad->skin_height * scale_y) / 100.0;
   double adjusted_x = ((center_x - (quad->skin_width / 2.0)) * scale_x) / 100.0;
@@ -336,26 +343,40 @@ uint32_t sb_quad_sample(const SbQuad *quad, double x, double y, bool with_ghost)
   return effect_color(quad, pixel, with_ghost);
 }
 
-static inline uint32_t texel(const SbImage *image, int64_t x, int64_t y) {
+SB_INLINE uint32_t texel(const SbImage *image, int64_t x, int64_t y) {
   x = x < 0 ? 0 : (x >= image->width ? image->width - 1 : x);
   y = y < 0 ? 0 : (y >= image->height ? image->height - 1 : y);
   return image->pixels[((size_t)y * (size_t)image->width) + (size_t)x];
 }
 
-static inline uint32_t sample_linear_fixed(const SbImage *image, int64_t fx, int64_t fy) {
+// all four channels of a pixel side by side with room to multiply, so one multiply does the work of four
+SB_INLINE uint64_t px_spread(uint32_t pixel) {
+  return (((uint64_t)pixel & 0xFF00FF00u) << 24) | ((uint64_t)pixel & 0x00FF00FFu);
+}
+
+SB_INLINE uint32_t px_squash(uint64_t wide) {
+  wide = (wide >> 8) & 0x00FF00FF00FF00FFull;
+  return (uint32_t)(wide >> 24) | (uint32_t)wide;
+}
+
+SB_INLINE uint32_t blend_four(uint32_t p00, uint32_t p01, uint32_t p10, uint32_t p11, uint32_t wx, uint32_t wy) {
+  uint32_t w11 = (wx * wy) >> 8;
+  uint32_t w01 = wx - w11;
+  uint32_t w10 = wy - w11;
+  uint32_t w00 = 256 - w01 - w10 - w11;
+  return px_squash((px_spread(p00) * w00) + (px_spread(p01) * w01) + (px_spread(p10) * w10) + (px_spread(p11) * w11));
+}
+
+SB_INLINE uint32_t sample_linear_fixed(const SbImage *image, int64_t fx, int64_t fy) {
   int64_t x = fx >> 16;
   int64_t y = fy >> 16;
   uint32_t wx = (uint32_t)((fx >> 8) & 0xFF);
   uint32_t wy = (uint32_t)((fy >> 8) & 0xFF);
   if (SB_LIKELY(x >= 0 && y >= 0 && x + 1 < image->width && y + 1 < image->height)) {
     const uint32_t *row = image->pixels + ((size_t)y * (size_t)image->width) + (size_t)x;
-    uint32_t top = sb_px_lerp(row[0], row[1], wx);
-    uint32_t bottom = sb_px_lerp(row[image->width], row[image->width + 1], wx);
-    return sb_px_lerp(top, bottom, wy);
+    return blend_four(row[0], row[1], row[image->width], row[image->width + 1], wx, wy);
   }
-  uint32_t top = sb_px_lerp(texel(image, x, y), texel(image, x + 1, y), wx);
-  uint32_t bottom = sb_px_lerp(texel(image, x, y + 1), texel(image, x + 1, y + 1), wx);
-  return sb_px_lerp(top, bottom, wy);
+  return blend_four(texel(image, x, y), texel(image, x + 1, y), texel(image, x, y + 1), texel(image, x + 1, y + 1), wx, wy);
 }
 
 // narrows a run of pixels down to the part where start + step * i stays inside [0, 1)
@@ -383,7 +404,21 @@ static void clip_span(double start, double step, int64_t *first, int64_t *last) 
   }
 }
 
-void sb_draw_quad(SbSurface *surface, const SbQuad *quad, const SbRect *clip) {
+// how many times the picture can be halved before it gets blurry at this size
+static int quad_level(const SbQuad *quad, double scale) {
+  const SbImage *image = quad->image;
+  double across = hypot((quad->ux / scale) * image->width, (quad->vx / scale) * image->height);
+  double down = hypot((quad->uy / scale) * image->width, (quad->vy / scale) * image->height);
+  double density = across > down ? across : down;
+  int level = 0;
+  while (density >= 2.0 && level + 1 < SB_MAX_MIPS) {
+    density /= 2.0;
+    level++;
+  }
+  return level;
+}
+
+static void draw_quad_rows(SbSurface *surface, const SbQuad *quad, const SbRect *clip, int64_t band_first, int64_t band_last) {
   if (!quad->image) {
     return;
   }
@@ -419,6 +454,8 @@ void sb_draw_quad(SbSurface *surface, const SbQuad *quad, const SbRect *clip) {
   row_first = row_first < 0 ? 0 : row_first;
   col_last = col_last >= surface->image.width ? surface->image.width - 1 : col_last;
   row_last = row_last >= surface->image.height ? surface->image.height - 1 : row_last;
+  row_first = row_first < band_first ? band_first : row_first;
+  row_last = row_last > band_last ? band_last : row_last;
   if (col_first > col_last || row_first > row_last) {
     return;
   }
@@ -444,14 +481,7 @@ void sb_draw_quad(SbSurface *surface, const SbQuad *quad, const SbRect *clip) {
   // pick a smaller copy when the picture is being squeezed
   const SbImage *image = quad->image;
   if (quad->skin && !nearest) {
-    double across = hypot(du_col * image->width, dv_col * image->height);
-    double down = hypot(du_row * image->width, dv_row * image->height);
-    double density = across > down ? across : down;
-    int level = 0;
-    while (density >= 2.0 && level + 1 < SB_MAX_MIPS) {
-      density /= 2.0;
-      level++;
-    }
+    int level = quad_level(quad, scale);
     if (level > 0) {
       image = sb_skin_level(quad->skin, level);
     }
@@ -601,7 +631,11 @@ void sb_draw_quad(SbSurface *surface, const SbQuad *quad, const SbRect *clip) {
         uint32_t pixel = sample_linear_fixed(image, fx, fy);
         fx += dfx;
         fy += dfy;
-        out[col] = sb_px_over(out[col], pixel);
+        if (pixel >= 0xFF000000u) {
+          out[col] = pixel;
+        } else if (pixel) {
+          out[col] = sb_px_over(out[col], pixel);
+        }
       }
       continue;
     }
@@ -625,6 +659,10 @@ void sb_draw_quad(SbSurface *surface, const SbQuad *quad, const SbRect *clip) {
       out[col] = sb_px_over(out[col], pixel);
     }
   }
+}
+
+void sb_draw_quad(SbSurface *surface, const SbQuad *quad, const SbRect *clip) {
+  draw_quad_rows(surface, quad, clip, 0, surface->image.height - 1);
 }
 
 static SbDrawable *drawable_of(SbTarget *target) {
@@ -1307,11 +1345,12 @@ void sb_render_pen_surface(void) {
   }
 }
 
-static void draw_pen_layer(SbSurface *surface) {
+static void draw_pen_rows(SbSurface *surface, int64_t first, int64_t last) {
   const SbImage *pen = &sb_render.pen.image;
-  size_t count = (size_t)pen->width * (size_t)pen->height;
-  uint32_t *out = surface->image.pixels;
-  const uint32_t *in = pen->pixels;
+  size_t width = (size_t)pen->width;
+  uint32_t *out = surface->image.pixels + ((size_t)first * width);
+  const uint32_t *in = pen->pixels + ((size_t)first * width);
+  size_t count = (size_t)(last - first + 1) * width;
   for (size_t i = 0; i < count; i++) {
     uint32_t pixel = in[i];
     if (pixel) {
@@ -1320,33 +1359,170 @@ static void draw_pen_layer(SbSurface *surface) {
   }
 }
 
+// a single frame
+typedef struct FrameJob {
+  SbSurface *surface;
+  SbQuad stage;
+  bool stage_ready;
+  bool wipe;
+  bool pen;
+  SbQuad *quads;
+  size_t count;
+} FrameJob;
+
+static void frame_rows(const FrameJob *job, int64_t first, int64_t last) {
+  SbSurface *surface = job->surface;
+  if (first > last) {
+    return;
+  }
+  if (job->wipe) {
+    uint32_t *rows = surface->image.pixels + ((size_t)first * (size_t)surface->image.width);
+    memset(rows, 0xFF, (size_t)(last - first + 1) * (size_t)surface->image.width * sizeof(uint32_t));
+  }
+  if (job->stage_ready) {
+    draw_quad_rows(surface, &job->stage, NULL, first, last);
+  }
+  if (job->pen) {
+    draw_pen_rows(surface, first, last);
+  }
+  for (size_t i = 0; i < job->count; i++) {
+    draw_quad_rows(surface, &job->quads[i], NULL, first, last);
+  }
+}
+
+static void frame_band(const FrameJob *job, int band, int bands) {
+  int64_t height = job->surface->image.height;
+  frame_rows(job, (height * band) / bands, ((height * (band + 1)) / bands) - 1);
+}
+
+#if !defined(_WIN32)
+
+#include <pthread.h>
+#include <unistd.h>
+
+#define POOL_MAX 7
+
+static struct {
+  pthread_t threads[POOL_MAX];
+  int count;
+  bool started;
+  pthread_mutex_t mutex;
+  pthread_cond_t wake;
+  pthread_cond_t done;
+  uint64_t generation;
+  int pending;
+  const FrameJob *job;
+} pool = {.mutex = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .done = PTHREAD_COND_INITIALIZER};
+
+static void *pool_main(void *arg) {
+  int index = (int)(intptr_t)arg;
+  uint64_t seen = 0;
+  for (;;) {
+    pthread_mutex_lock(&pool.mutex);
+    while (pool.generation == seen) {
+      pthread_cond_wait(&pool.wake, &pool.mutex);
+    }
+    seen = pool.generation;
+    const FrameJob *job = pool.job;
+    int bands = pool.count + 1;
+    pthread_mutex_unlock(&pool.mutex);
+    frame_band(job, index + 1, bands);
+    pthread_mutex_lock(&pool.mutex);
+    pool.pending--;
+    if (pool.pending == 0) {
+      pthread_cond_signal(&pool.done);
+    }
+    pthread_mutex_unlock(&pool.mutex);
+  }
+  return NULL;
+}
+
+static void pool_start(void) {
+  pool.started = true;
+  long cores = sysconf(_SC_NPROCESSORS_ONLN);
+  int wanted = cores > 1 ? (int)cores - 1 : 0;
+  wanted = wanted > POOL_MAX ? POOL_MAX : wanted;
+  for (int i = 0; i < wanted; i++) {
+    if (pthread_create(&pool.threads[pool.count], NULL, pool_main, (void *)(intptr_t)pool.count) != 0) {
+      break;
+    }
+    pthread_detach(pool.threads[pool.count]);
+    pool.count++;
+  }
+}
+
+static void frame_run(const FrameJob *job, bool heavy) {
+  if (!pool.started) {
+    pool_start();
+  }
+  if (!heavy || pool.count == 0) {
+    frame_band(job, 0, 1);
+    return;
+  }
+  pthread_mutex_lock(&pool.mutex);
+  pool.job = job;
+  pool.pending = pool.count;
+  pool.generation++;
+  pthread_cond_broadcast(&pool.wake);
+  pthread_mutex_unlock(&pool.mutex);
+  frame_band(job, 0, pool.count + 1);
+  pthread_mutex_lock(&pool.mutex);
+  while (pool.pending > 0) {
+    pthread_cond_wait(&pool.done, &pool.mutex);
+  }
+  pthread_mutex_unlock(&pool.mutex);
+}
+
+#else
+
+static void frame_run(const FrameJob *job, bool heavy) {
+  (void)heavy;
+  frame_band(job, 0, 1);
+}
+
+#endif
+
+static SbQuad *frame_quads;
+static size_t frame_quads_cap;
+
 void sb_render_draw(void) {
   SbSurface *surface = &sb_render.screen;
   if (!surface->image.pixels) {
     surface_create(surface, sb_render.scale);
   }
-  size_t count = (size_t)surface->image.width * (size_t)surface->image.height;
-  SbQuad quad;
-  bool stage_ready = sb_quad_for_target(sb_stage, &quad);
+  FrameJob job;
+  memset(&job, 0, sizeof(job));
+  job.surface = surface;
+  job.stage_ready = sb_quad_for_target(sb_stage, &job.stage);
   // check for a solid backdrop covering everything
-  bool covers = stage_ready && quad.skin->opaque && !quad.effects &&
-    quad.aabb.left <= -(double)sb_project.stage_width / 2.0 && quad.aabb.right >= (double)sb_project.stage_width / 2.0 &&
-    quad.aabb.bottom <= -(double)sb_project.stage_height / 2.0 && quad.aabb.top >= (double)sb_project.stage_height / 2.0;
-  if (!covers) {
-    memset(surface->image.pixels, 0xFF, count * sizeof(uint32_t));
+  bool covers = job.stage_ready && job.stage.skin->opaque && !job.stage.effects &&
+    job.stage.aabb.left <= -(double)sb_project.stage_width / 2.0 && job.stage.aabb.right >= (double)sb_project.stage_width / 2.0 &&
+    job.stage.aabb.bottom <= -(double)sb_project.stage_height / 2.0 && job.stage.aabb.top >= (double)sb_project.stage_height / 2.0;
+  job.wipe = !covers;
+  job.pen = sb_render.pen_used;
+
+  if (frame_quads_cap < sb_rt.draw_order.len + 1) {
+    frame_quads_cap = (sb_rt.draw_order.len + 1) * 2;
+    frame_quads = realloc(frame_quads, frame_quads_cap * sizeof(SbQuad));
   }
-  if (stage_ready) {
-    sb_draw_quad(surface, &quad, NULL);
-  }
-  if (sb_render.pen_used) {
-    draw_pen_layer(surface);
-  }
+  job.quads = frame_quads;
+  double work = 0;
+  double screen_area = (double)sb_project.stage_width * (double)sb_project.stage_height;
   for (size_t i = 0; i < sb_rt.draw_order.len; i++) {
     SbTarget *target = sb_rt.draw_order.items[i];
-    if (target->visible && sb_quad_for_target(target, &quad)) {
-      sb_draw_quad(surface, &quad, NULL);
+    SbQuad *quad = &frame_quads[job.count];
+    if (!target->visible || !sb_quad_for_target(target, quad)) {
+      continue;
     }
+
+    sb_skin_level(quad->skin, quad_level(quad, surface->scale));
+    work += fmin(screen_area, (quad->aabb.right - quad->aabb.left) * (quad->aabb.top - quad->aabb.bottom));
+    job.count++;
   }
+  if (job.stage_ready) {
+    sb_skin_level(job.stage.skin, quad_level(&job.stage, surface->scale));
+  }
+  frame_run(&job, work * surface->scale * surface->scale > 200000.0);
   sb_bubbles_draw(surface);
   sb_overlay_draw(surface);
 }

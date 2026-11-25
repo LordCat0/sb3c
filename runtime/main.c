@@ -29,6 +29,7 @@ static void print_usage(const char *name) {
   printf("  --seed <n>          seed for pick random\n");
   printf("  --scale <n>         pixels per stage unit, 2 unless told otherwise\n");
   printf("  --screenshot <file> save a png of the stage when the program ends\n");
+  printf("  --draw              draw every frame even when headless\n");
 }
 
 int sb_main(int argc, char **argv) {
@@ -37,6 +38,7 @@ int sb_main(int argc, char **argv) {
 
   uint64_t max_frames = 0;
   const char *screenshot = NULL;
+  bool draw_always = false;
   bool unlimited = false;
   uint64_t seed = (uint64_t)time(NULL) ^ ((uint64_t)clock() << 32);
   double framerate = sb_project.framerate;
@@ -68,6 +70,8 @@ int sb_main(int argc, char **argv) {
       sb_render.scale = (int32_t)strtol(argv[++i], NULL, 10);
     } else if (strcmp(arg, "--screenshot") == 0 && i + 1 < argc) {
       screenshot = argv[++i];
+    } else if (strcmp(arg, "--draw") == 0) {
+      draw_always = true;
     } else if (strcmp(arg, "--no-renderer") == 0) {
       sb_rt.no_renderer = true;
     } else if (strcmp(arg, "--help") == 0) {
@@ -95,6 +99,10 @@ int sb_main(int argc, char **argv) {
   while (!sb_rt.quit) {
     sb_runtime_step();
     sb_render_frame();
+    if (draw_always && sb_rt.headless) {
+      // handy for timing the renderer on machines with no screen
+      sb_render_draw();
+    }
     if (sb_rt.exit_when_done && sb_rt.threads->len == 0) {
       break;
     }
