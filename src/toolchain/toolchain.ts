@@ -7,6 +7,8 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -122,8 +124,15 @@ export class Toolchain {
     }
     const cacheRoot =
       process.env.SB3C_CACHE ?? join(homedir(), '.cache', 'sb3c');
-    const cacheDir = join(cacheRoot, hash.digest('hex').slice(0, 20));
-    mkdirSync(cacheDir, { recursive: true });
+    const cacheName = hash.digest('hex').slice(0, 20);
+    const cacheDir = join(cacheRoot, cacheName);
+    if (!existsSync(cacheDir)) {
+      mkdirSync(cacheDir, { recursive: true });
+      Toolchain.pruneCache(cacheRoot, cacheName);
+    }
+    // mark the folder as fresh so the cleanup leaves it alone
+    const now = new Date();
+    utimesSync(cacheDir, now, now);
 
     const objects: string[] = [];
     for (const name of sources) {
@@ -143,6 +152,20 @@ export class Toolchain {
       renameSync(partial, object);
     }
     return objects;
+  }
+
+  // sweeps out object folders nobody has touched in a month
+  private static pruneCache(cacheRoot: string, keep: string): void {
+    const monthAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    for (const name of readdirSync(cacheRoot)) {
+      const folder = join(cacheRoot, name);
+      if (name === keep || !/^[0-9a-f]{20}$/.test(name)) {
+        continue;
+      }
+      if (statSync(folder).mtimeMs < monthAgo) {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    }
   }
 
   // the asset blob rides along as an assembly file that just includes the raw bytes
