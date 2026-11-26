@@ -17,13 +17,59 @@
 #include <unistd.h>
 #endif
 
-size_t sb_coro_stack_size = 1u << 20;
+#if UINTPTR_MAX > 0xFFFFFFFFu
+size_t sb_coro_stack_size = (size_t)32 << 20;
+#else
+size_t sb_coro_stack_size = (size_t)1 << 20;
+#endif
 
 static void **stack_pool;
 static size_t stack_pool_count;
 static size_t stack_pool_cap;
 
 #if !defined(SB_CORO_FIBER)
+
+#include <signal.h>
+
+static void **stack_list;
+static size_t stack_list_count;
+static size_t stack_list_cap;
+static char crash_stack[65536];
+
+static size_t page_size(void);
+
+static void crash_report(int signal_number, siginfo_t *info, void *context) {
+  (void)context;
+  char *address = (char *)info->si_addr;
+  size_t guard = page_size();
+  for (size_t i = 0; i < stack_list_count; i++) {
+    char *base = (char *)stack_list[i];
+    if (address >= base && address < base + guard) {
+      static const char message[] = "sb3c: a script called itself too many times and ran out of stack\n";
+      ssize_t written = write(2, message, sizeof(message) - 1);
+      (void)written;
+      _exit(1);
+    }
+  }
+  // not ours, let the system handle it the usual way
+  signal(signal_number, SIG_DFL);
+  raise(signal_number);
+}
+
+static void crash_watch(void) {
+  stack_t alt;
+  memset(&alt, 0, sizeof(alt));
+  alt.ss_sp = crash_stack;
+  alt.ss_size = sizeof(crash_stack);
+  sigaltstack(&alt, NULL);
+  struct sigaction action;
+  memset(&action, 0, sizeof(action));
+  action.sa_sigaction = crash_report;
+  action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+  sigemptyset(&action.sa_mask);
+  sigaction(SIGSEGV, &action, NULL);
+  sigaction(SIGBUS, &action, NULL);
+}
 
 static size_t page_size(void) {
   static size_t cached;
@@ -55,6 +101,14 @@ static void *stack_alloc(void) {
 #if defined(MADV_NOHUGEPAGE)
   madvise(base, total, MADV_NOHUGEPAGE);
 #endif
+  if (stack_list_count == stack_list_cap) {
+    if (!stack_list_cap) {
+      crash_watch();
+    }
+    stack_list_cap = stack_list_cap ? stack_list_cap * 2 : 64;
+    stack_list = realloc(stack_list, stack_list_cap * sizeof(void *));
+  }
+  stack_list[stack_list_count++] = base;
   return base;
 }
 
