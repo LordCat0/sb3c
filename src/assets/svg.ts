@@ -18,6 +18,8 @@ interface ResvgModule {
     options: unknown
   ) => {
     render(): { asPng(): Uint8Array; width: number; height: number };
+    getBBox():
+      { x: number; y: number; width: number; height: number } | undefined;
     width: number;
     height: number;
   };
@@ -119,6 +121,37 @@ export class SvgRasterizer {
     return 2;
   }
 
+  // reads the view box, or measures the drawing when the file forgot to bring one
+  private viewBox(
+    resvg: ResvgModule,
+    source: string,
+    root: string
+  ): number[] | null {
+    const declared = (SvgRasterizer.attribute(root, 'viewBox') ?? '')
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number);
+    if (
+      declared.length === 4 &&
+      declared.every((value) => Number.isFinite(value)) &&
+      declared[2] > 0 &&
+      declared[3] > 0
+    ) {
+      return declared;
+    }
+    try {
+      const box = new resvg.Resvg(source, {
+        font: { loadSystemFonts: false }
+      }).getBBox();
+      if (box && box.width > 0 && box.height > 0) {
+        return [box.x, box.y, box.width, box.height];
+      }
+    } catch {
+      // a drawing we cannot measure just keeps its own width and height
+    }
+    return null;
+  }
+
   render(source: string): RenderedSvg | null {
     const resvg = this.load();
     const rootMatch = /<svg[\s>][^>]*>|<svg>/.exec(source);
@@ -130,18 +163,11 @@ export class SvgRasterizer {
     let offsetY = 0;
     let width = parseFloat(SvgRasterizer.attribute(root, 'width') ?? '');
     let height = parseFloat(SvgRasterizer.attribute(root, 'height') ?? '');
-    const viewBox = (SvgRasterizer.attribute(root, 'viewBox') ?? '')
-      .trim()
-      .split(/[\s,]+/)
-      .map(Number);
-    if (
-      viewBox.length === 4 &&
-      viewBox.every((value) => Number.isFinite(value)) &&
-      viewBox[2] > 0 &&
-      viewBox[3] > 0
-    ) {
+    const viewBox = this.viewBox(resvg, source, root);
+    if (viewBox) {
       // scratch sizes a costume by its view box, whatever width and height claim
       [offsetX, offsetY, width, height] = viewBox;
+      root = SvgRasterizer.setAttribute(root, 'viewBox', viewBox.join(' '));
       root = SvgRasterizer.setAttribute(root, 'width', String(width));
       root = SvgRasterizer.setAttribute(root, 'height', String(height));
     }
