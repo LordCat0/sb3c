@@ -147,9 +147,7 @@ class FixtureRunner {
     mkdirSync(join(outDir, 'bin'), { recursive: true });
     const fixtures = this.collect();
     if (fixtures.length === 0) {
-      console.error(
-        'no fixtures found, run node scripts/fetch-vendor.mjs first'
-      );
+      console.error('no fixtures found, the README explains how to fetch them');
       return 1;
     }
     // warm the runtime object cache so the workers don't all build it at once

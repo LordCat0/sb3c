@@ -78,8 +78,7 @@ export const BENCHMARKS = [
     name: 'fib',
     title: 'Recursive fibonacci',
     detail: 'custom block recursion with a list as the stack',
-    size: 27,
-    scale: (n, factor) => n - Math.round(Math.log(factor) / Math.log(1.618)),
+    size: 30,
     build: (n) => {
       const project = new ProjectBuilder();
       project.define('fib %s', ['n'], true, [
@@ -107,7 +106,6 @@ export const BENCHMARKS = [
     title: 'Mandelbrot set',
     detail: 'floating point escape loops, no drawing',
     size: 400,
-    scale: (n, factor) => Math.round(n / Math.sqrt(factor)),
     build: (n) =>
       timed(
         new ProjectBuilder(),
@@ -164,7 +162,6 @@ export const BENCHMARKS = [
     title: 'Insertion sort',
     detail: 'sorts a list of pseudo random numbers',
     size: 6000,
-    scale: (n, factor) => Math.round(n / Math.sqrt(factor)),
     build: (n) =>
       timed(
         new ProjectBuilder(),
@@ -400,14 +397,3 @@ export const BENCHMARKS = [
     }
   }
 ];
-
-// shrinks a benchmark for the slow engines, most scale straight down
-export const sizeFor = (benchmark, factor) => {
-  if (factor === 1) {
-    return benchmark.size;
-  }
-  if (benchmark.scale) {
-    return benchmark.scale(benchmark.size, factor);
-  }
-  return Math.max(1, Math.round(benchmark.size / factor));
-};

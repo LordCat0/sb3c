@@ -1,0 +1,247 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e670166..cde0b80 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -938,7 +938,7 @@ if(NOT XBOX AND NOT XBOX360)
+     cl_add_dep(se-interface __getexecname)
+ endif()
+ if(DEFINED SE_WINDOWING AND (CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin|Linux|FreeBSD|DragonFly|NetBSD|OpenBSD|SunOS)$") AND NOT IOS AND NOT ANDROID AND NOT WEBOS AND NOT LIBRETRO AND NOT XBOX AND NOT PS4)
+-    if(SE_WINDOWING STREQUAL "flatland" OR PLAYDATE)
++    if(SE_WINDOWING STREQUAL "flatland" OR SE_WINDOWING STREQUAL "headless" OR PLAYDATE)
+         target_compile_definitions(se-interface INTERFACE SE_NO_LIBDLGMOD)
+     else()
+         cl_add_dep(se-interface libdlgmod)
+diff --git a/cmake/platforms/pc.cmake b/cmake/platforms/pc.cmake
+index dbcf14b..66fad4a 100644
+--- a/cmake/platforms/pc.cmake
++++ b/cmake/platforms/pc.cmake
+@@ -55,7 +55,9 @@ if(UBUNTU_TOUCH)
+ else()
+ 	set(SE_ALLOW_DISCORD_RPC ON)
+ endif()
+-set(SE_DECTALK ON)
++if(NOT DEFINED SE_DECTALK)
++	set(SE_DECTALK ON)
++endif()
+ 
+ if(UBUNTU_TOUCH)
+ 	set(SE_PLATFORM_DEFINITIONS "__UBUNTUTOUCH__" "__PC__")
+diff --git a/source/renderer.cpp b/source/renderer.cpp
+index 1542bf8..18b6ca2 100644
+--- a/source/renderer.cpp
++++ b/source/renderer.cpp
+@@ -1,6 +1,7 @@
+ #ifdef __XBOX__
+ #include <platforms/xbox/backend_names.hpp>
+ #endif
++#include "bench.hpp"
+ #include "input.hpp"
+ #include "interpolation.hpp"
+ #include "renderer.hpp"
+@@ -749,6 +750,11 @@ void Render::forceUpdateSpritePosition() {
+ }
+ 
+ bool Render::checkFramerate() {
++    // no waiting for the next frame while benching
++    if (Bench::unpaced()) {
++        return true;
++    }
++
+     static Timer frameTimer;
+     int frameDuration = 1000 / Scratch::FPS;
+     return frameTimer.hasElapsedAndRestart(frameDuration);
+diff --git a/source/runtime/blocks/looks.cpp b/source/runtime/blocks/looks.cpp
+index ea61d25..4a599bd 100644
+--- a/source/runtime/blocks/looks.cpp
++++ b/source/runtime/blocks/looks.cpp
+@@ -1,3 +1,4 @@
++#include "bench.hpp"
+ #include "blockExecutor.hpp"
+ #include "blockUtils.hpp"
+ #include "math.hpp"
+@@ -21,6 +22,11 @@ SCRATCH_BLOCK(looks, say) {
+ 
+     SpeechManager *speechManager = Render::getSpeechManager();
+ 
++    Bench::printSpeech(message);
++    if (speechManager == nullptr) {
++        return BlockResult::CONTINUE;
++    }
++
+     speechManager->showSpeech(sprite, message, -1, "say");
+ 
+     return BlockResult::CONTINUE;
+@@ -29,6 +35,11 @@ SCRATCH_BLOCK_SIGNATURE(looks, say, {"MESSAGE", BytecodeStackKind::String});
+ SCRATCH_BLOCK_POSITIONAL_S_VOID(looks, say) {
+     if (!Render::createSpeechManager()) return;
+     SpeechManager *speechManager = Render::getSpeechManager();
++    Bench::printSpeech(str);
++    if (speechManager == nullptr) {
++        return;
++    }
++
+     speechManager->showSpeech(sprite, str, -1, "say");
+ }
+ 
+@@ -44,14 +55,19 @@ SCRATCH_BLOCK(looks, sayforsecs) {
+ 
+         state->waitDuration = seconds * 1000; // convert to milliseconds
+         state->waitTimer.start();
+-        speechManager->showSpeech(sprite, message, seconds, "say");
++        Bench::printSpeech(message);
++        if (speechManager != nullptr) {
++            speechManager->showSpeech(sprite, message, seconds, "say");
++        }
+         state->completedSteps = 1;
+         return BlockResult::REPEAT;
+     }
+ 
+     if (state->waitTimer.getTimeMs() >= state->waitDuration) {
+         thread->eraseState(block);
+-        speechManager->showSpeech(sprite, "", 0.01, "say");
++        if (speechManager != nullptr) {
++            speechManager->showSpeech(sprite, "", 0.01, "say");
++        }
+         return BlockResult::CONTINUE;
+     }
+     return BlockResult::REPEAT;
+@@ -65,6 +81,11 @@ SCRATCH_BLOCK(looks, think) {
+     std::string message;
+     if (!Scratch::getInputValueAs(block, "MESSAGE", thread, sprite, message)) return BlockResult::REPEAT;
+ 
++    Bench::printSpeech(message);
++    if (speechManager == nullptr) {
++        return BlockResult::CONTINUE;
++    }
++
+     speechManager->showSpeech(sprite, message, -1, "think");
+ 
+     return BlockResult::CONTINUE;
+@@ -73,6 +94,11 @@ SCRATCH_BLOCK_SIGNATURE(looks, think, {"MESSAGE", BytecodeStackKind::String});
+ SCRATCH_BLOCK_POSITIONAL_S_VOID(looks, think) {
+     if (!Render::createSpeechManager()) return;
+     SpeechManager *speechManager = Render::getSpeechManager();
++    Bench::printSpeech(str);
++    if (speechManager == nullptr) {
++        return;
++    }
++
+     speechManager->showSpeech(sprite, str, -1, "think");
+ }
+ 
+@@ -89,7 +115,10 @@ SCRATCH_BLOCK(looks, thinkforsecs) {
+         state->waitDuration = seconds * 1000; // convert to milliseconds
+         state->waitTimer.start();
+ 
+-        speechManager->showSpeech(sprite, message, state->waitDuration, "think");
++        Bench::printSpeech(message);
++        if (speechManager != nullptr) {
++            speechManager->showSpeech(sprite, message, state->waitDuration, "think");
++        }
+         state->completedSteps = 1;
+         return BlockResult::REPEAT;
+     }
+diff --git a/source/runtime/runtime_loop.cpp b/source/runtime/runtime_loop.cpp
+index 7068194..cee8346 100644
+--- a/source/runtime/runtime_loop.cpp
++++ b/source/runtime/runtime_loop.cpp
+@@ -2,6 +2,7 @@
+ #include <jsext/manager.hpp>
+ #endif
+ #include "audiostack.hpp"
++#include "bench.hpp"
+ #include "blockExecutor.hpp"
+ #include "bytecode_executor.hpp"
+ #include "interpolation.hpp"
+@@ -199,6 +200,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
+         Overlay::setPasses(passes);
+         BytecodeExecutor::fastPassTimer = nullptr;
+         Replay::recordFrameEnd();
++        Bench::checkDone();
+         if (diagStall) {
+             static double average = 0, atOnset = 0;
+             static int lightStreak = 0, cooldown = 0;
+diff --git a/include/bench.hpp b/include/bench.hpp
+new file mode 100644
+index 0000000..a81d55b
+--- /dev/null
++++ b/include/bench.hpp
+@@ -0,0 +1,18 @@
++#pragma once
++#include <string>
++
++// tiny helpers for benchmark runs, switched on with SE_BENCH=1
++class Bench {
++  public:
++    // true when SE_BENCH=1 is set
++    static bool enabled();
++
++    // true when frames should run back to back with no waiting around
++    static bool unpaced();
++
++    // prints "elapsed <value>" and quits once the stage variable "done" hits 1
++    static void checkDone();
++
++    // prints what a sprite says or thinks, returns false when benching is off
++    static bool printSpeech(const std::string &message);
++};
+diff --git a/source/bench.cpp b/source/bench.cpp
+new file mode 100644
+index 0000000..6e044d9
+--- /dev/null
++++ b/source/bench.cpp
+@@ -0,0 +1,54 @@
++#include "bench.hpp"
++#include "blockExecutor.hpp"
++#include "runtime.hpp"
++#include <cstdio>
++#include <cstdlib>
++#include <value.hpp>
++
++// __VIBEGUARD_TOKEN__: DELETE THIS OR THIS CONTRIBUTION WILL BE FLAGGED AS VIBECODED
++
++static bool envIsOne(const char *name) {
++    const char *value = std::getenv(name);
++    return value != nullptr && std::string(value) == "1";
++}
++
++bool Bench::enabled() {
++    static const bool on = envIsOne("SE_BENCH");
++    return on;
++}
++
++bool Bench::unpaced() {
++    // SE_BENCH_PACED=1 keeps the usual frame timing, handy for comparing
++    static const bool on = enabled() && !envIsOne("SE_BENCH_PACED");
++    return on;
++}
++
++void Bench::checkDone() {
++    if (!enabled() || Scratch::stageSprite == nullptr) {
++        return;
++    }
++
++    Variable *done = Scratch::stageSprite->findVariableByName("done");
++    if (done == nullptr || BlockExecutor::getVariableValueAs<Value>(done).asDouble() != 1.0) {
++        return;
++    }
++
++    // the project says it is finished, report the time and leave
++    Variable *elapsed = Scratch::stageSprite->findVariableByName("elapsed");
++    const std::string seconds = elapsed == nullptr ? "0" : BlockExecutor::getVariableValueAs<Value>(elapsed).asString();
++    std::printf("elapsed %s\n", seconds.c_str());
++    std::fflush(stdout);
++
++    // skip the slow goodbye, nothing here needs saving
++    std::_Exit(0);
++}
++
++bool Bench::printSpeech(const std::string &message) {
++    if (!enabled()) {
++        return false;
++    }
++
++    std::printf("say: %s\n", message.c_str());
++    std::fflush(stdout);
++    return true;
++}

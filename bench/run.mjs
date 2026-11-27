@@ -1,19 +1,19 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BENCHMARKS, sizeFor } from './projects.mjs';
+import { BENCHMARKS } from './projects.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = join(root, 'bench', 'out');
 const vendor = join(root, 'bench', 'vendor');
 
 class Engine {
-  constructor(name, label, shrink) {
+  constructor(name, label, maxRounds) {
     this.name = name;
     this.label = label;
-    // slow engines get a smaller job and their time is scaled back up
-    this.shrink = shrink;
+    // every engine gets the same job, the slow ones just get fewer tries at it
+    this.maxRounds = maxRounds;
   }
 
   parse(result) {
@@ -61,8 +61,8 @@ class Sb3cEngine extends Engine {
 }
 
 class VmEngine extends Engine {
-  constructor(name, label, shrink, vmDir, mode) {
-    super(name, label, shrink);
+  constructor(name, label, maxRounds, vmDir, mode) {
+    super(name, label, maxRounds);
     this.vmDir = vmDir;
     this.mode = mode;
   }
@@ -103,43 +103,62 @@ class BenchmarkRunner {
       args.find((arg) => arg.startsWith('--engines=')) ?? ''
     ).split('=')[1];
     this.engines = [
-      new Sb3cEngine('sb3c', 'sb3c', 1),
-      new VmEngine('turbowarp', 'TurboWarp (compiler)', 1, 'tw-vm', 'compiled'),
+      new Sb3cEngine('sb3c', 'sb3c', 99),
+      new VmEngine(
+        'turbowarp',
+        'TurboWarp (compiler)',
+        99,
+        'tw-vm',
+        'compiled'
+      ),
       new VmEngine(
         'scratch',
         'Scratch (scratch-vm)',
-        20,
+        1,
         'scratch-vm',
         'interpreted'
       ),
       new ScratchEverywhereEngine(
         'scratch-everywhere',
-        'Scratch Everywhere',
-        20
+        'Scratch Everywhere (JIT)',
+        99
       )
     ].filter((engine) => !wanted || wanted.split(',').includes(engine.name));
   }
 
   main() {
     mkdirSync(outDir, { recursive: true });
+    const reportPath = join(outDir, 'results.json');
+    // engines that sit this run out keep the numbers from their last one
+    const earlier = existsSync(reportPath)
+      ? JSON.parse(readFileSync(reportPath, 'utf8'))
+      : [];
     const report = [];
     for (const benchmark of BENCHMARKS) {
       if (this.only.length > 0 && !this.only.includes(benchmark.name)) {
         continue;
       }
+      const size = benchmark.size;
+      const project = join(outDir, `${benchmark.name}-${size}.sb3`);
+      writeFileSync(project, benchmark.build(size));
+      const previous = earlier.find(
+        (entry) => entry.name === benchmark.name && entry.size === size
+      );
       const row = {
         name: benchmark.name,
         title: benchmark.title,
         detail: benchmark.detail,
-        engines: {}
+        size,
+        engines: { ...(previous ? previous.engines : {}) }
       };
       for (const engine of this.engines) {
-        const size = sizeFor(benchmark, engine.shrink);
-        const project = join(outDir, `${benchmark.name}-${size}.sb3`);
-        writeFileSync(project, benchmark.build(size));
-        // work per size unit is not always linear, so the scale comes from our own timings
+        // the best of a few rounds, so one hiccup does not spoil a result
         let best = null;
-        for (let round = 0; round < this.rounds; round++) {
+        for (
+          let round = 0;
+          round < Math.min(this.rounds, engine.maxRounds);
+          round++
+        ) {
           const result = engine.run(project, `${benchmark.name}-${size}`);
           if (result.error) {
             best = result;
@@ -149,7 +168,7 @@ class BenchmarkRunner {
             best = result;
           }
         }
-        row.engines[engine.name] = { ...best, size };
+        row.engines[engine.name] = best;
         const shown = best.error
           ? `error: ${best.error}`
           : `${best.seconds.toFixed(4)} s (n=${size}, result ${best.answer})`;
@@ -159,10 +178,7 @@ class BenchmarkRunner {
       }
       report.push(row);
     }
-    writeFileSync(
-      join(outDir, 'results.json'),
-      JSON.stringify(report, null, 2)
-    );
+    writeFileSync(reportPath, JSON.stringify(report, null, 2));
     return 0;
   }
 }
