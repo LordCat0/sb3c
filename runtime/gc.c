@@ -60,7 +60,7 @@ static uintptr_t gc_heap_min = UINTPTR_MAX;
 static uintptr_t gc_heap_max;
 
 static size_t gc_bytes_since;
-static size_t gc_threshold = 16u << 20;
+static size_t gc_threshold = 2u << 20;
 static size_t gc_live_bytes;
 
 void *sb_stack_bottom;
@@ -312,8 +312,8 @@ __attribute__((noinline)) void sb_gc_collect(void) {
 
   gc_bytes_since = 0;
   gc_threshold = gc_live_bytes;
-  if (gc_threshold < (16u << 20)) {
-    gc_threshold = 16u << 20;
+  if (gc_threshold < (2u << 20)) {
+    gc_threshold = 2u << 20;
   }
 }
 
