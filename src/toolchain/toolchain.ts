@@ -86,6 +86,22 @@ export class Toolchain {
       '-fomit-frame-pointer',
       `-I${this.runtimeDir}`
     ];
+    // a compiler that works these out early can land one bit off the real maths library
+    for (const name of [
+      'exp',
+      'log',
+      'log10',
+      'pow',
+      'sin',
+      'cos',
+      'tan',
+      'asin',
+      'acos',
+      'atan',
+      'atan2'
+    ]) {
+      flags.push(`-fno-builtin-${name}`);
+    }
     if (this.options.debug) {
       flags.push('-g');
     }
