@@ -23,11 +23,11 @@ size_t sb_coro_stack_size = (size_t)32 << 20;
 size_t sb_coro_stack_size = (size_t)1 << 20;
 #endif
 
+#if !defined(SB_CORO_FIBER)
+
 static void **stack_pool;
 static size_t stack_pool_count;
 static size_t stack_pool_cap;
-
-#if !defined(SB_CORO_FIBER)
 
 #include <signal.h>
 
