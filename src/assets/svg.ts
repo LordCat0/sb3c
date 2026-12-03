@@ -109,6 +109,27 @@ export class SvgRasterizer {
     return tag.replace(/^<svg/, `<svg ${name}="${value}"`);
   }
 
+  private static dropRepeatedIds(source: string): string {
+    const seen = new Set<string>();
+    return source.replace(
+      /(<[^<>]*?)\sid\s*=\s*("([^"]*)"|'([^']*)')/g,
+      (
+        whole,
+        before: string,
+        _quoted: string,
+        double?: string,
+        single?: string
+      ) => {
+        const id = double ?? single ?? '';
+        if (!seen.has(id)) {
+          seen.add(id);
+          return whole;
+        }
+        return before;
+      }
+    );
+  }
+
   // picks a bigger bitmap for small costumes, since those are the ones that get blown up
   private static pickScale(width: number, height: number): number {
     const largest = Math.max(width, height);
@@ -154,6 +175,7 @@ export class SvgRasterizer {
 
   render(source: string): RenderedSvg | null {
     const resvg = this.load();
+    source = SvgRasterizer.dropRepeatedIds(source);
     const rootMatch = /<svg[\s>][^>]*>|<svg>/.exec(source);
     if (!resvg || !rootMatch) {
       return null;
