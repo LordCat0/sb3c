@@ -130,6 +130,12 @@ export class SvgRasterizer {
     );
   }
 
+  static isBlank(source: string): boolean {
+    return !/<(path|rect|circle|ellipse|line|polyline|polygon|text|image|use)[\s/>]/.test(
+      source
+    );
+  }
+
   // picks a bigger bitmap for small costumes, since those are the ones that get blown up
   private static pickScale(width: number, height: number): number {
     const largest = Math.max(width, height);

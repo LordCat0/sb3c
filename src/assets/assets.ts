@@ -105,10 +105,11 @@ export class AssetPacker implements AssetTable {
       return EMPTY_SLOT;
     }
     if (format === 'svg' || md5ext.endsWith('.svg')) {
-      const rendered = this.rasterizer.render(new TextDecoder().decode(data));
+      const source = new TextDecoder().decode(data);
+      const rendered = this.rasterizer.render(source);
       if (!rendered) {
         // an empty drawing is fine, anything else deserves a heads up
-        if (data.length > 300) {
+        if (!SvgRasterizer.isBlank(source)) {
           this.warnings.push(`could not draw vector costume ${md5ext}`);
         }
         return EMPTY_SLOT;
