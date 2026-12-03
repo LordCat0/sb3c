@@ -620,7 +620,7 @@ void sb_stop_other_scripts(SbTarget *self) {
 
 void sb_green_flag(void) {
   sb_runtime_stop_all();
-  sb_rt.current_msecs = sb_clock_ms();
+  sb_rt.current_msecs = floor(sb_clock_ms());
   sb_reset_timer();
   sb_targets_on_green_flag();
   sb_start_hats(SB_HAT_FLAG, 0, NULL, NULL);
@@ -652,8 +652,8 @@ static void step_thread(SbThread *thread) {
 
 static void step_threads(void) {
   double work_time = 0.75 * sb_rt.step_time;
-  sb_rt.current_msecs = sb_clock_ms();
-  double start = sb_rt.current_msecs;
+  double start = sb_clock_ms();
+  sb_rt.current_msecs = floor(start);
   sb_yield_flags.part.deadline = 0;
   sb_watchdog_step_begin(start + work_time);
   sb_rt.stepping = true;

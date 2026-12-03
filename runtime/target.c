@@ -1135,7 +1135,7 @@ double sb_current(int what) {
 }
 
 double sb_days_since_2000(void) {
-  return (sb_wall_clock_ms() - 946684800000.0) / (24.0 * 60.0 * 60.0 * 1000.0);
+  return (floor(sb_wall_clock_ms()) - 946684800000.0) / (24.0 * 60.0 * 60.0 * 1000.0);
 }
 
 SbString *sb_username(void) {
