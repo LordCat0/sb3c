@@ -829,7 +829,18 @@ double sb_random(SbValue from, SbValue to) {
 }
 
 double sb_mod_slow(double n, double modulus) {
-  double result = fmod(n, modulus);
+  double result;
+  double size = fabs(modulus);
+  uint64_t bits;
+  memcpy(&bits, &size, sizeof(bits));
+  if ((bits & 0x000FFFFFFFFFFFFFull) == 0 && size >= 1.0 && size <= 1.7976931348623157e308 && fabs(n) <= 1.7976931348623157e308) {
+    result = n - (size * trunc(n / size));
+    if (result == 0.0) {
+      result = copysign(0.0, n);
+    }
+  } else {
+    result = fmod(n, modulus);
+  }
   if (result / modulus < 0) {
     result += modulus;
   }

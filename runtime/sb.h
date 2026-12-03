@@ -188,7 +188,7 @@ double sb_mod_slow(double n, double modulus);
 
 // whole numbers can skip the slow floating point remainder
 SB_INLINE double sb_mod(double n, double modulus) {
-  if (SB_LIKELY(fabs(n) < 9007199254740992.0 && fabs(modulus) < 9007199254740992.0)) {
+  if (SB_LIKELY(fabs(n) < 9.2e18 && fabs(modulus) < 9.2e18)) {
     int64_t whole_n = (int64_t)n;
     int64_t whole_m = (int64_t)modulus;
     if (SB_LIKELY((double)whole_n == n && (double)whole_m == modulus && whole_m != 0)) {
