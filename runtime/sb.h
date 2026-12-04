@@ -27,6 +27,8 @@ typedef struct SbValue {
 #define SB_STR_ASCII_KNOWN 2u
 #define SB_STR_ASCII 4u
 #define SB_STR_STATIC 8u
+#define SB_STR_JOINED 16u
+#define SB_STR_VIEW 32u
 
 // immutable utf-16 text
 typedef struct SbString {

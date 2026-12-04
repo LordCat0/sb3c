@@ -167,6 +167,59 @@ char *sb_str_to_utf8(const SbString *s, size_t *len_out) {
   return out;
 }
 
+#define STR_BUFFER_MIN 1024u
+
+typedef struct StrBuffer {
+  size_t used;
+  size_t cap;
+} StrBuffer;
+
+static SbString *join_copy(SbString *a, SbString *b) {
+  size_t a_len = a->len;
+  size_t b_len = b->len;
+  uint16_t *out;
+  SbString *s = sb_str_alloc(a_len + b_len, &out);
+  memcpy(out, a->chars, a_len * sizeof(uint16_t));
+  memcpy(out + a_len, b->chars, b_len * sizeof(uint16_t));
+  s->flags = SB_STR_JOINED;
+  return s;
+}
+
+static SbString *view_new(StrBuffer *buffer, size_t len) {
+  SbString *s = sb_gc_alloc(sizeof(SbString));
+  s->len = (uint32_t)len;
+  s->flags = SB_STR_JOINED | SB_STR_VIEW;
+  s->num = 0.0;
+  s->chars = (const uint16_t *)(buffer + 1);
+  return s;
+}
+
+static SB_COLD SbString *join_long(SbString *a, SbString *b) {
+  size_t a_len = a->len;
+  size_t b_len = b->len;
+  size_t total = a_len + b_len;
+  if (a->flags & SB_STR_VIEW) {
+    StrBuffer *buffer = (StrBuffer *)(uintptr_t)a->chars - 1;
+    if (buffer->used != a_len) {
+      return join_copy(a, b);
+    }
+    if (total <= buffer->cap) {
+      SbString *s = view_new(buffer, total);
+      memcpy((uint16_t *)(buffer + 1) + a_len, b->chars, b_len * sizeof(uint16_t));
+      buffer->used = total;
+      return s;
+    }
+  }
+  size_t cap = total * 2;
+  StrBuffer *buffer = sb_gc_alloc(sizeof(StrBuffer) + (cap * sizeof(uint16_t)));
+  uint16_t *out = (uint16_t *)(buffer + 1);
+  memcpy(out, a->chars, a_len * sizeof(uint16_t));
+  memcpy(out + a_len, b->chars, b_len * sizeof(uint16_t));
+  buffer->used = total;
+  buffer->cap = cap;
+  return view_new(buffer, total);
+}
+
 SbString *sb_str_join(SbString *a, SbString *b) {
   if (a->len == 0) {
     return b;
@@ -174,13 +227,10 @@ SbString *sb_str_join(SbString *a, SbString *b) {
   if (b->len == 0) {
     return a;
   }
-  size_t a_len = a->len;
-  size_t b_len = b->len;
-  uint16_t *out;
-  SbString *s = sb_str_alloc(a_len + b_len, &out);
-  memcpy(out, a->chars, a_len * sizeof(uint16_t));
-  memcpy(out + a_len, b->chars, b_len * sizeof(uint16_t));
-  return s;
+  if (SB_UNLIKELY((size_t)a->len + b->len >= STR_BUFFER_MIN) && (a->flags & SB_STR_JOINED)) {
+    return join_long(a, b);
+  }
+  return join_copy(a, b);
 }
 
 bool sb_str_eq_exact(const SbString *a, const SbString *b) {

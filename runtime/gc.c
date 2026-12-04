@@ -59,8 +59,12 @@ static size_t gc_root_cap;
 static uintptr_t gc_heap_min = UINTPTR_MAX;
 static uintptr_t gc_heap_max;
 
+#define GC_LARGE_BUDGET ((size_t)64 << 20)
+
 static size_t gc_bytes_since;
 static size_t gc_threshold = 2u << 20;
+static size_t gc_large_since;
+static size_t gc_large_threshold = GC_LARGE_BUDGET;
 static size_t gc_live_bytes;
 
 void *sb_stack_bottom;
@@ -191,11 +195,22 @@ static void gc_mark_address(uintptr_t addr) {
       return;
     }
     size_t index = (addr - cells) / chunk->cell_size;
-    if (index < chunk->cell_count && !chunk->marks[index]) {
-      chunk->marks[index] = 1;
-      chunk->live++;
+    if (index >= chunk->cell_count || chunk->marks[index]) {
+      return;
     }
-    return;
+    chunk->marks[index] = 1;
+    chunk->live++;
+    if (chunk->cell_size != gc_class_sizes[0]) {
+      return;
+    }
+    const SbString *view = (const SbString *)(cells + (index * chunk->cell_size));
+    if (!(view->flags & SB_STR_VIEW)) {
+      return;
+    }
+    addr = (uintptr_t)view->chars;
+    if (addr < gc_heap_min || addr >= gc_heap_max || gc_table_find(addr & GC_CHUNK_MASK)) {
+      return;
+    }
   }
   // maybe it points into one of the big standalone blocks
   size_t lo = 0;
@@ -315,14 +330,16 @@ __attribute__((noinline)) void sb_gc_collect(void) {
   if (gc_threshold < (2u << 20)) {
     gc_threshold = 2u << 20;
   }
+  gc_large_since = 0;
+  gc_large_threshold = gc_live_bytes > GC_LARGE_BUDGET ? gc_live_bytes : GC_LARGE_BUDGET;
 }
 
 void *sb_gc_alloc(size_t size) {
-  gc_bytes_since += size;
-  if (SB_UNLIKELY(gc_bytes_since > gc_threshold)) {
-    sb_gc_collect();
-  }
   if (size > GC_LARGE_LIMIT) {
+    gc_large_since += size;
+    if (SB_UNLIKELY(gc_large_since > gc_large_threshold)) {
+      sb_gc_collect();
+    }
     GcLarge *large = malloc(sizeof(GcLarge) + size);
     large->size = size;
     large->marked = false;
@@ -333,6 +350,10 @@ void *sb_gc_alloc(size_t size) {
     gc_large[gc_large_count++] = large;
     gc_note_range((uintptr_t)large, (uintptr_t)large + sizeof(GcLarge) + size);
     return large + 1;
+  }
+  gc_bytes_since += size;
+  if (SB_UNLIKELY(gc_bytes_since > gc_threshold)) {
+    sb_gc_collect();
   }
   if (SB_UNLIKELY(!gc_class_of[1])) {
     // first call, work out which class each size rounds up to
