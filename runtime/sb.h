@@ -138,6 +138,8 @@ bool sb_eq_slow(SbValue a, SbValue b);
 bool sb_lt_slow(SbValue a, SbValue b);
 bool sb_gt_slow(SbValue a, SbValue b);
 bool sb_str_eq_ci(const SbString *a, const SbString *b);
+bool sb_str_is_plain(const SbString *s);
+bool sb_str_eq_ci_plain(const SbString *s, const SbString *plain);
 int sb_str_cmp_ci(const SbString *a, const SbString *b);
 bool sb_str_contains_ci(const SbString *hay, const SbString *needle);
 

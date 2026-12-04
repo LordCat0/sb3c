@@ -718,6 +718,34 @@ bool sb_str_eq_ci(const SbString *a, const SbString *b) {
   return sb_str_cmp_ci(a, b) == 0;
 }
 
+bool sb_str_is_plain(const SbString *s) {
+  for (uint32_t i = 0; i < s->len; i++) {
+    uint16_t c = s->chars[i];
+    if (c == 0x0130 || c == 0x03A3 || c == 0x0307 || (c >= 0xD800 && c <= 0xDFFF)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool sb_str_eq_ci_plain(const SbString *s, const SbString *plain) {
+  uint32_t len = plain->len;
+  for (uint32_t i = 0; i < len; i++) {
+    uint16_t x = s->chars[i];
+    uint16_t y = plain->chars[i];
+    if (x == y) {
+      continue;
+    }
+    if (SB_UNLIKELY(x == 0x0130 || x == 0x03A3 || (x >= 0xD800 && x <= 0xDFFF))) {
+      return sb_str_cmp_ci(s, plain) == 0;
+    }
+    if (lower_unit(x) != lower_unit(y)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool sb_str_contains_ci(const SbString *hay, const SbString *needle) {
   if (SB_UNLIKELY(str_needs_full_lower(hay) || str_needs_full_lower(needle))) {
     hay = sb_str_lower(hay);

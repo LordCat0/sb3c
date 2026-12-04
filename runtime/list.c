@@ -121,6 +121,63 @@ void sb_list_insert(SbList *list, SbValue index, SbValue item) {
   }
 }
 
+static double index_of_any(const SbList *list, SbValue item) {
+  size_t len = list->len;
+  const SbValue *items = list->items;
+  for (size_t i = 0; i < len; i++) {
+    if (sb_eq_slow(items[i], item)) {
+      return (double)(i + 1);
+    }
+  }
+  return 0.0;
+}
+
+static double index_of_text(const SbList *list, SbValue item) {
+  size_t len = list->len;
+  const SbValue *items = list->items;
+  SbString *needle = sb_as_str(item);
+  double wanted = sb_str_to_num_or_nan(needle);
+  if (wanted == wanted) {
+    if (wanted == 0.0) {
+      return index_of_any(list, item);
+    }
+    for (size_t i = 0; i < len; i++) {
+      SbValue other = items[i];
+      if (other.d == other.d) {
+        if (other.d == wanted) {
+          return (double)(i + 1);
+        }
+        continue;
+      }
+      if (sb_eq_slow(other, item)) {
+        return (double)(i + 1);
+      }
+    }
+    return 0.0;
+  }
+  if (!sb_str_is_plain(needle)) {
+    return index_of_any(list, item);
+  }
+  uint32_t needle_len = needle->len;
+  for (size_t i = 0; i < len; i++) {
+    SbValue other = items[i];
+    if (SB_LIKELY(sb_is_str(other))) {
+      const SbString *s = sb_as_str(other);
+      if (s == needle || (s->len == needle_len && sb_str_eq_ci_plain(s, needle))) {
+        return (double)(i + 1);
+      }
+      continue;
+    }
+    if (fabs(other.d) <= 1.7976931348623157e308) {
+      continue;
+    }
+    if (sb_eq_slow(other, item)) {
+      return (double)(i + 1);
+    }
+  }
+  return 0.0;
+}
+
 double sb_list_index_of(const SbList *list, SbValue item) {
   size_t len = list->len;
   const SbValue *items = list->items;
@@ -137,12 +194,10 @@ double sb_list_index_of(const SbList *list, SbValue item) {
     }
     return 0.0;
   }
-  for (size_t i = 0; i < len; i++) {
-    if (sb_eq_slow(items[i], item)) {
-      return (double)(i + 1);
-    }
+  if (sb_is_str(item)) {
+    return index_of_text(list, item);
   }
-  return 0.0;
+  return index_of_any(list, item);
 }
 
 bool sb_list_contains(const SbList *list, SbValue item) {
