@@ -84,6 +84,10 @@ int sb_main(int argc, char **argv) {
     framerate = 30;
   }
   sb_rt.step_time = 1000.0 / framerate;
+  double frame_gap = floor(sb_rt.step_time);
+  if (frame_gap < 1) {
+    frame_gap = sb_rt.step_time;
+  }
   sb_rt.threads = calloc(1, sizeof(SbThreadList));
   sb_random_seed(seed);
   sb_list_limit = sb_project.list_limit > 0 ? (size_t)sb_project.list_limit : (size_t)-1;
@@ -109,13 +113,13 @@ int sb_main(int argc, char **argv) {
     if (max_frames && sb_rt.frame >= max_frames) {
       break;
     }
-    next_frame += sb_rt.step_time;
+    next_frame += frame_gap;
     double now = sb_clock_ms();
     if (unlimited) {
       next_frame = now;
     } else if (next_frame > now) {
       sb_sleep_ms(next_frame - now);
-    } else if (now - next_frame > sb_rt.step_time) {
+    } else if (now - next_frame > frame_gap) {
       // way behind, no point trying to catch up
       next_frame = now;
     }
