@@ -243,6 +243,7 @@ bool sb_quad_for_target(SbTarget *target, SbQuad *quad) {
 }
 
 void sb_quad_for_pen(SbQuad *quad) {
+  sb_pen_flush();
   memset(quad, 0, sizeof(*quad));
   quad->image = sb_render.pen_used ? &sb_render.pen.image : NULL;
   quad->skin_width = (double)sb_project.stage_width;
@@ -1390,7 +1391,8 @@ static void frame_rows(const FrameJob *job, int64_t first, int64_t last) {
   }
 }
 
-static void frame_band(const FrameJob *job, int band, int bands) {
+static void frame_band(void *context, int band, int bands) {
+  const FrameJob *job = context;
   int64_t height = job->surface->image.height;
   frame_rows(job, (height * band) / bands, ((height * (band + 1)) / bands) - 1);
 }
@@ -1411,7 +1413,8 @@ static struct {
   pthread_cond_t done;
   uint64_t generation;
   int pending;
-  const FrameJob *job;
+  SbBandFn fn;
+  void *context;
 } pool = {.mutex = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .done = PTHREAD_COND_INITIALIZER};
 
 static void *pool_main(void *arg) {
@@ -1423,10 +1426,11 @@ static void *pool_main(void *arg) {
       pthread_cond_wait(&pool.wake, &pool.mutex);
     }
     seen = pool.generation;
-    const FrameJob *job = pool.job;
+    SbBandFn fn = pool.fn;
+    void *context = pool.context;
     int bands = pool.count + 1;
     pthread_mutex_unlock(&pool.mutex);
-    frame_band(job, index + 1, bands);
+    fn(context, index + 1, bands);
     pthread_mutex_lock(&pool.mutex);
     pool.pending--;
     if (pool.pending == 0) {
@@ -1451,21 +1455,26 @@ static void pool_start(void) {
   }
 }
 
-static void frame_run(const FrameJob *job, bool heavy) {
+int sb_pool_size(void) {
   if (!pool.started) {
     pool_start();
   }
-  if (!heavy || pool.count == 0) {
-    frame_band(job, 0, 1);
+  return pool.count;
+}
+
+void sb_pool_run(SbBandFn fn, void *context) {
+  if (sb_pool_size() == 0) {
+    fn(context, 0, 1);
     return;
   }
   pthread_mutex_lock(&pool.mutex);
-  pool.job = job;
+  pool.fn = fn;
+  pool.context = context;
   pool.pending = pool.count;
   pool.generation++;
   pthread_cond_broadcast(&pool.wake);
   pthread_mutex_unlock(&pool.mutex);
-  frame_band(job, 0, pool.count + 1);
+  fn(context, 0, pool.count + 1);
   pthread_mutex_lock(&pool.mutex);
   while (pool.pending > 0) {
     pthread_cond_wait(&pool.done, &pool.mutex);
@@ -1475,17 +1484,29 @@ static void frame_run(const FrameJob *job, bool heavy) {
 
 #else
 
-static void frame_run(const FrameJob *job, bool heavy) {
-  (void)heavy;
-  frame_band(job, 0, 1);
+int sb_pool_size(void) {
+  return 0;
+}
+
+void sb_pool_run(SbBandFn fn, void *context) {
+  fn(context, 0, 1);
 }
 
 #endif
+
+static void frame_run(FrameJob *job, bool heavy) {
+  if (!heavy) {
+    frame_band(job, 0, 1);
+    return;
+  }
+  sb_pool_run(frame_band, job);
+}
 
 static SbQuad *frame_quads;
 static size_t frame_quads_cap;
 
 void sb_render_draw(void) {
+  sb_pen_flush();
   SbSurface *surface = &sb_render.screen;
   if (!surface->image.pixels) {
     surface_create(surface, sb_render.scale);

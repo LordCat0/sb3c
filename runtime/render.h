@@ -123,6 +123,11 @@ bool sb_tight_bounds(SbTarget *target, SbRect *out, double slice);
 void sb_render_draw(void);
 bool sb_render_screenshot(const char *path);
 void sb_render_pen_surface(void);
+void sb_pen_flush(void);
+
+typedef void (*SbBandFn)(void *context, int band, int bands);
+int sb_pool_size(void);
+void sb_pool_run(SbBandFn fn, void *context);
 SbTarget *sb_render_pick(double client_x, double client_y);
 bool sb_touching_bounds(SbTarget *target, const SbQuad *quad, SbRect *out);
 void sb_color_from_value(SbValue value, int *rgb, int *alpha);
