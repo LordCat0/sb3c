@@ -23,15 +23,19 @@ static void rgb_to_hsv(PenRgb rgb, double *h, double *s, double *v) {
   if (low != high) {
     double f = (r == low) ? g - b : ((g == low) ? b - r : r - g);
     double i = (r == low) ? 3 : ((g == low) ? 5 : 1);
-    *h = fmod((i - (f / (high - low))) * 60.0, 360.0);
+    double turn = (i - (f / (high - low))) * 60.0;
+    *h = turn < 360.0 ? turn : fmod(turn, 360.0);
     *s = (high - low) / high;
   }
 }
 
 static PenRgb hsv_to_rgb(double h, double s, double v) {
-  h = fmod(h, 360.0);
-  if (h < 0) {
-    h += 360.0;
+  // skip the slow remainder when we can
+  if (!(h >= 0 && h < 360.0)) {
+    h = fmod(h, 360.0);
+    if (h < 0) {
+      h += 360.0;
+    }
   }
   s = fmax(0, fmin(s, 1));
   v = fmax(0, fmin(v, 1));
@@ -406,11 +410,93 @@ static void line_rows(SbImage *image, const PenLine *line, int64_t band_first, i
   }
 }
 
+#define DOT_THICKNESS_MAX 12.0
+#define DOT_SIDE_MAX 17
+
+// how much of each pixel a small dot covers
+typedef struct PenDot {
+  double thickness;
+  double fx;
+  double fy;
+  int reach;
+  int side;
+
+  int row_first;
+  int row_last;
+  int col_first;
+  int col_last;
+  uint16_t cover[DOT_SIDE_MAX * DOT_SIDE_MAX];
+} PenDot;
+
+static void dot_measure(PenDot *dot, double thickness, double fx, double fy) {
+  double reach = (thickness / 2.0) + 0.5;
+  dot->thickness = thickness;
+  dot->fx = fx;
+  dot->fy = fy;
+  dot->reach = (int)ceil(reach + 0.5);
+  dot->side = (dot->reach * 2) + 1;
+  dot->row_first = dot->side;
+  dot->row_last = -1;
+  dot->col_first = dot->side;
+  dot->col_last = -1;
+  uint16_t *cover = dot->cover;
+  for (int row = 0; row < dot->side; row++) {
+    double from_y = ((double)(row - dot->reach) + 0.5) - fy;
+    for (int col = 0; col < dot->side; col++) {
+      double from_x = ((double)(col - dot->reach) + 0.5) - fx;
+      double dist = sqrt((from_x * from_x) + (from_y * from_y));
+      double part = reach - dist;
+      part = part > 1 ? 1 : part;
+      uint16_t amount = part > 0 ? (uint16_t)((part * 256.0) + 0.5) : 0;
+      *cover++ = amount;
+      if (amount != 0) {
+        dot->row_first = row < dot->row_first ? row : dot->row_first;
+        dot->row_last = row > dot->row_last ? row : dot->row_last;
+        dot->col_first = col < dot->col_first ? col : dot->col_first;
+        dot->col_last = col > dot->col_last ? col : dot->col_last;
+      }
+    }
+  }
+}
+
+// pen down with no movement
+static void dot_rows(SbImage *image, const PenLine *line, PenDot *dot, int64_t band_first, int64_t band_last) {
+  double base_x = floor(line->ax);
+  double base_y = floor(line->ay);
+  double fx = line->ax - base_x;
+  double fy = line->ay - base_y;
+  if (dot->thickness != line->thickness || dot->fx != fx || dot->fy != fy) {
+    dot_measure(dot, line->thickness, fx, fy);
+  }
+  int64_t left = (int64_t)base_x - dot->reach;
+  int64_t top = (int64_t)base_y - dot->reach;
+  int64_t width = image->width;
+  int64_t row_first = top + dot->row_first > band_first ? top + dot->row_first : band_first;
+  int64_t row_last = top + dot->row_last < band_last ? top + dot->row_last : band_last;
+  int64_t col_first = left + dot->col_first > 0 ? left + dot->col_first : 0;
+  int64_t col_last = left + dot->col_last < width - 1 ? left + dot->col_last : width - 1;
+  uint32_t color = line->color;
+  for (int64_t row = row_first; row <= row_last; row++) {
+    const uint16_t *cover = dot->cover + ((row - top) * dot->side);
+    uint32_t *out = image->pixels + ((size_t)row * (size_t)width);
+    for (int64_t col = col_first; col <= col_last; col++) {
+      uint32_t amount = cover[col - left];
+      if (amount == 256) {
+        out[col] = sb_px_over(out[col], color);
+      } else if (amount != 0) {
+        out[col] = sb_px_over(out[col], sb_px_scale(color, amount));
+      }
+    }
+  }
+}
+
 static void pen_band(void *context, int band, int bands) {
   (void)band;
   (void)bands;
   PenJob *job = context;
   int64_t height = job->image->height;
+  PenDot dot;
+  dot.thickness = -1;
   for (;;) {
     int mine = __atomic_fetch_add(&job->next, 1, __ATOMIC_RELAXED);
     if (mine >= job->bands) {
@@ -419,7 +505,12 @@ static void pen_band(void *context, int band, int bands) {
     int64_t first = (height * mine) / job->bands;
     int64_t last = ((height * (mine + 1)) / job->bands) - 1;
     for (size_t i = 0; i < job->count; i++) {
-      line_rows(job->image, &job->lines[i], first, last);
+      const PenLine *line = &job->lines[i];
+      if (line->ax == line->bx && line->ay == line->by && line->thickness <= DOT_THICKNESS_MAX) {
+        dot_rows(job->image, line, &dot, first, last);
+      } else {
+        line_rows(job->image, line, first, last);
+      }
     }
   }
 }
