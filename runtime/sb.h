@@ -182,6 +182,16 @@ SB_INLINE SbString *sb_str_letter(SbString *s, double index) {
   return &sb_str_empty;
 }
 
+SbString *sb_num_letter(double d, double index);
+
+SB_INLINE bool sb_eq_plain(SbValue v, const SbString *plain) {
+  if (SB_LIKELY(sb_is_str(v))) {
+    const SbString *s = sb_as_str(v);
+    return s == plain || (s->len == plain->len && sb_str_eq_ci_plain(s, plain));
+  }
+  return sb_eq_slow(v, sb_str(plain));
+}
+
 double sb_random(SbValue low, SbValue high);
 double sb_random_num(double low, double high, bool both_int);
 double sb_random_dd(double low, double high);

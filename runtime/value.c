@@ -648,6 +648,26 @@ SbString *sb_num_to_str(double d) {
   return s;
 }
 
+SbString *sb_num_letter(double d, double index) {
+  if (SB_LIKELY(d >= 0.0 && d < 1e15 && d == floor(d))) {
+    uint64_t whole = (uint64_t)d;
+    uint64_t place = 1;
+    double count = 1.0;
+    while (whole / place >= 10) {
+      place *= 10;
+      count += 1.0;
+    }
+    if (!(index >= 1.0 && index <= count)) {
+      return &sb_str_empty;
+    }
+    for (size_t skip = (size_t)index - 1; skip > 0; skip--) {
+      place /= 10;
+    }
+    return sb_str_char((uint16_t)('0' + ((whole / place) % 10)));
+  }
+  return sb_str_letter(sb_num_to_str(d), index);
+}
+
 SbString *sb_to_str_slow(SbValue v) {
   if (sb_is_str(v)) {
     return sb_as_str(v);
@@ -842,7 +862,21 @@ double sb_compare(SbValue a, SbValue b) {
   return n1 - n2;
 }
 
+// a plain number against text, where only text that reads as that same number can match
+static bool num_eq_str(double d, SbString *s) {
+  if (sb_str_to_num_or_nan(s) != d) {
+    return false;
+  }
+  return d != 0.0 || !value_is_blank(sb_str(s));
+}
+
 bool sb_eq_slow(SbValue a, SbValue b) {
+  if (sb_is_str(b) && a.d - a.d == 0.0) {
+    return num_eq_str(a.d, sb_as_str(b));
+  }
+  if (sb_is_str(a) && b.d - b.d == 0.0) {
+    return num_eq_str(b.d, sb_as_str(a));
+  }
   return sb_compare(a, b) == 0.0;
 }
 

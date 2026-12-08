@@ -1172,6 +1172,17 @@ export class FunctionEmitter {
         };
       }
       case 'letter_of': {
+        if (Types.isNum(expr.text.ty) && expr.text.kind !== 'const') {
+          let position = this.num(expr.index);
+          if (this.hasCall(expr.text) && expr.index.kind !== 'const') {
+            position = this.temp('num', position);
+          }
+          return {
+            code: `sb_num_letter(${this.raw(expr.text)}, ${position})`,
+            rep: 'str',
+            nan: false
+          };
+        }
         const [index, text] = this.operands(
           [expr.index, expr.text],
           ['num', 'str']
@@ -1240,6 +1251,14 @@ export class FunctionEmitter {
     const leftText = left.ty !== 0 && (left.ty & ~Ty.STR_NAN) === 0;
     const rightText = right.ty !== 0 && (right.ty & ~Ty.STR_NAN) === 0;
     if (leftText || rightText) {
+      if (op === 'eq' && rightText && FunctionEmitter.isPlainText(right)) {
+        const [a, b] = this.operands([left, right], ['val', 'str']);
+        return `sb_eq_plain(${a}, ${b})`;
+      }
+      if (op === 'eq' && leftText && FunctionEmitter.isPlainText(left)) {
+        const [a, b] = this.operands([left, right], ['str', 'val']);
+        return `sb_eq_plain(${b}, ${a})`;
+      }
       const [a, b] = this.operands([left, right], ['str', 'str']);
       if (op === 'eq') {
         return `sb_str_eq_ci(${a}, ${b})`;
@@ -1248,6 +1267,15 @@ export class FunctionEmitter {
     }
     const [a, b] = this.operands([left, right], ['val', 'val']);
     return `sb_${op}(${a}, ${b})`;
+  }
+
+  // literal text made of letters that lowercase one at a time
+  private static isPlainText(expr: Expr): boolean {
+    return (
+      expr.kind === 'const' &&
+      typeof expr.value === 'string' &&
+      !/[\u0130\u03a3\u0307\ud800-\udfff]/.test(expr.value)
+    );
   }
 
   private mathop(fn: string, operand: string): string {
