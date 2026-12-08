@@ -527,6 +527,43 @@ size_t sb_format_number(double d, char *out) {
     return n + 8;
   }
 
+  // numbers like 2.5 or 0.001 only need a few digits, so try those before asking the C library
+  if (d >= 1e-6 && d < 1e15) {
+    double scale = 1.0;
+    uint64_t divisor = 1;
+    for (int places = 0; places <= 15; places++) {
+      double scaled = rint(d * scale);
+      if (scaled >= 1125899906842624.0) {
+        break;
+      }
+      if (scaled / scale == d) {
+        uint64_t digits = (uint64_t)scaled;
+        char whole[24];
+        int count = 0;
+        uint64_t left = digits / divisor;
+        do {
+          whole[count++] = (char)('0' + (left % 10));
+          left /= 10;
+        } while (left);
+        while (count > 0) {
+          out[n++] = whole[--count];
+        }
+        if (places > 0) {
+          out[n++] = '.';
+          uint64_t rest = digits % divisor;
+          for (int i = places - 1; i >= 0; i--) {
+            out[n + (size_t)i] = (char)('0' + (rest % 10));
+            rest /= 10;
+          }
+          n += (size_t)places;
+        }
+        return n;
+      }
+      scale *= 10.0;
+      divisor *= 10;
+    }
+  }
+
   char sci[40];
   int precision = d < 2.2250738585072014e-308 ? 1 : 15;
   for (; precision <= 17; precision++) {
