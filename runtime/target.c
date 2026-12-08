@@ -93,6 +93,9 @@ static SbTarget *target_alloc(const SbSpriteInfo *sprite) {
   target->edge_state = (uint8_t *)memory;
   target->sprite = sprite;
   target->size = 100;
+  target->fence_costume = -1;
+  target->reach_costume = -1;
+  target->move_direction = NAN;
   target->id = ++sb_rt.next_target_id;
   target->is_stage = sprite->is_stage;
   return target;
@@ -468,9 +471,14 @@ double sb_get_direction(SbTarget *self) {
 }
 
 void sb_move_steps(SbTarget *self, double steps) {
-  double radians = (3.141592653589793 * (90.0 - self->direction)) / 180.0;
-  double dx = steps * cos(radians);
-  double dy = steps * sin(radians);
+  if (self->move_direction != self->direction) {
+    double radians = (3.141592653589793 * (90.0 - self->direction)) / 180.0;
+    self->move_cos = cos(radians);
+    self->move_sin = sin(radians);
+    self->move_direction = self->direction;
+  }
+  double dx = steps * self->move_cos;
+  double dy = steps * self->move_sin;
   sb_set_xy(self, self->x + dx, self->y + dy);
 }
 

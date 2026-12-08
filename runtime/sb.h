@@ -589,6 +589,20 @@ typedef struct SbTarget {
   double video_transparency;
   double sound_pitch;
   double sound_pan;
+  int32_t fence_costume;
+  uint8_t fence_style;
+  double fence_direction;
+  double fence_size;
+  double fence_x;
+  double fence_y;
+  double fence_half_x;
+  double fence_half_y;
+  int32_t reach_costume;
+  double reach_size;
+  double reach;
+  double move_direction;
+  double move_cos;
+  double move_sin;
 } SbTarget;
 
 extern SbTarget *sb_stage;

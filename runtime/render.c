@@ -192,7 +192,7 @@ static void quad_finish(SbQuad *quad, double direction, double scale_x, double s
   }
 }
 
-bool sb_quad_for_target(SbTarget *target, SbQuad *quad) {
+static bool quad_for_target_at(SbTarget *target, SbQuad *quad, double x, double y) {
   const SbCostumeInfo *costume = &target->sprite->costumes[target->current_costume];
   SbSkin *skin = sb_skin_for_costume(costume);
   memset(quad, 0, sizeof(*quad));
@@ -205,9 +205,10 @@ bool sb_quad_for_target(SbTarget *target, SbQuad *quad) {
   double direction = 90;
   double scale_x = 100;
   double scale_y = 100;
-  double x = 0;
-  double y = 0;
-  if (!target->is_stage) {
+  if (target->is_stage) {
+    x = 0;
+    y = 0;
+  } else {
     direction = target->direction;
     scale_x = target->size;
     scale_y = target->size;
@@ -219,8 +220,6 @@ bool sb_quad_for_target(SbTarget *target, SbQuad *quad) {
         scale_x = -scale_x;
       }
     }
-    x = sb_round(target->x);
-    y = sb_round(target->y);
   }
 
   quad->effects = target->effect_mask;
@@ -240,6 +239,10 @@ bool sb_quad_for_target(SbTarget *target, SbQuad *quad) {
   bool full_size = fabs(scale_x) > 99 && fabs(scale_x) < 101 && fabs(scale_y) > 99 && fabs(scale_y) < 101;
   quad->touch_nearest = !(quad->effects & SB_FX_SHAPE_MASK) && straight && full_size;
   return quad->image != NULL;
+}
+
+bool sb_quad_for_target(SbTarget *target, SbQuad *quad) {
+  return quad_for_target_at(target, quad, sb_round(target->x), sb_round(target->y));
 }
 
 void sb_quad_for_pen(SbQuad *quad) {
@@ -894,32 +897,74 @@ bool sb_render_bounds(SbTarget *target, double *left, double *right, double *top
   return true;
 }
 
+// measures the sprite sitting at the middle of the stage, moving it only slides the box around
+static SB_COLD void fence_refresh(SbTarget *target) {
+  SbQuad quad;
+  quad_for_target_at(target, &quad, 0, 0);
+  target->fence_x = quad.tx;
+  target->fence_y = quad.ty;
+  target->fence_half_x = fabs(0.5 * quad.m00) + fabs(0.5 * quad.m10);
+  target->fence_half_y = fabs(0.5 * quad.m01) + fabs(0.5 * quad.m11);
+  target->fence_costume = target->current_costume;
+  target->fence_style = target->rotation_style;
+  target->fence_direction = target->direction;
+  target->fence_size = target->size;
+}
+
+static SB_COLD void reach_refresh(SbTarget *target) {
+  const SbCostumeInfo *costume = &target->sprite->costumes[target->current_costume];
+  bool has_skin = sb_skin_for_costume(costume) != NULL;
+  double width = has_skin ? costume->width : 0;
+  double height = has_skin ? costume->height : 0;
+  double scale = fabs(target->size) / 100.0;
+  double offset = hypot(costume->center_x - (width / 2.0), costume->center_y - (height / 2.0));
+  target->reach = ((offset + (hypot(width, height) / 2.0)) * scale) + 1.0;
+  target->reach_costume = target->current_costume;
+  target->reach_size = target->size;
+}
+
 // stops the sprites from going outside the stage..
 void sb_render_fence(SbTarget *target, double *x, double *y) {
   if (sb_rt.no_renderer) {
     return;
   }
-  SbQuad quad;
-  sb_quad_for_target(target, &quad);
+  if (SB_UNLIKELY(target->reach_costume != target->current_costume || target->reach_size != target->size)) {
+    reach_refresh(target);
+  }
+  double room_x = ((double)sb_project.stage_width / 2.0) - SB_FENCE_WIDTH;
+  double room_y = ((double)sb_project.stage_height / 2.0) - SB_FENCE_WIDTH;
+  if (fabs(*x) + target->reach <= room_x && fabs(*y) + target->reach <= room_y) {
+    return;
+  }
+  if (SB_UNLIKELY(target->fence_costume != target->current_costume || target->fence_style != target->rotation_style ||
+    target->fence_direction != target->direction || target->fence_size != target->size)) {
+    fence_refresh(target);
+  }
   double position_x = sb_round(target->x);
   double position_y = sb_round(target->y);
   double dx = *x - position_x;
   double dy = *y - position_y;
-  double width = fabs(quad.aabb.left - quad.aabb.right);
-  double height = fabs(quad.aabb.top - quad.aabb.bottom);
+  double center_x = target->fence_x + position_x;
+  double center_y = target->fence_y + position_y;
+  double left = center_x - target->fence_half_x;
+  double right = center_x + target->fence_half_x;
+  double top = center_y + target->fence_half_y;
+  double bottom = center_y - target->fence_half_y;
+  double width = fabs(left - right);
+  double height = fabs(top - bottom);
   double inset = floor(fmin(width, height) / 2.0);
 
   double sx = ((double)sb_project.stage_width / 2.0) - fmin(SB_FENCE_WIDTH, inset);
-  if (quad.aabb.right + dx < -sx) {
-    *x = ceil(position_x - (sx + quad.aabb.right));
-  } else if (quad.aabb.left + dx > sx) {
-    *x = floor(position_x + (sx - quad.aabb.left));
+  if (right + dx < -sx) {
+    *x = ceil(position_x - (sx + right));
+  } else if (left + dx > sx) {
+    *x = floor(position_x + (sx - left));
   }
   double sy = ((double)sb_project.stage_height / 2.0) - fmin(SB_FENCE_WIDTH, inset);
-  if (quad.aabb.top + dy < -sy) {
-    *y = ceil(position_y - (sy + quad.aabb.top));
-  } else if (quad.aabb.bottom + dy > sy) {
-    *y = floor(position_y + (sy - quad.aabb.bottom));
+  if (top + dy < -sy) {
+    *y = ceil(position_y - (sy + top));
+  } else if (bottom + dy > sy) {
+    *y = floor(position_y + (sy - bottom));
   }
 }
 
