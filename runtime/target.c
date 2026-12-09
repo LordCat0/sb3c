@@ -96,6 +96,7 @@ static SbTarget *target_alloc(const SbSpriteInfo *sprite) {
   target->fence_costume = -1;
   target->reach_costume = -1;
   target->move_direction = NAN;
+  target->turn_direction = NAN;
   target->id = ++sb_rt.next_target_id;
   target->is_stage = sprite->is_stage;
   return target;

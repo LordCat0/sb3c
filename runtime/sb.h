@@ -610,6 +610,9 @@ typedef struct SbTarget {
   int32_t reach_costume;
   double reach_size;
   double reach;
+  double turn_direction;
+  double turn_cos;
+  double turn_sin;
   double move_direction;
   double move_cos;
   double move_sin;

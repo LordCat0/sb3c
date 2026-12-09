@@ -146,7 +146,7 @@ static uint32_t effect_color(const SbQuad *quad, uint32_t pixel, bool with_ghost
   return (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
 }
 
-static void quad_finish(SbQuad *quad, double direction, double scale_x, double scale_y, double center_x, double center_y, double x, double y) {
+static void quad_turn(double direction, double *c_out, double *s_out) {
   double rotation = ((270.0 - direction) * SB_PI) / 180.0;
   double c = cos(rotation);
   double s = sin(rotation);
@@ -157,6 +157,11 @@ static void quad_finish(SbQuad *quad, double direction, double scale_x, double s
     s = 0;
     c = c < 0 ? -1 : 1;
   }
+  *c_out = c;
+  *s_out = s;
+}
+
+static void quad_finish(SbQuad *quad, double direction, double c, double s, double scale_x, double scale_y, double center_x, double center_y, double x, double y) {
   double size_x = (quad->skin_width * scale_x) / 100.0;
   double size_y = (quad->skin_height * scale_y) / 100.0;
   double adjusted_x = ((center_x - (quad->skin_width / 2.0)) * scale_x) / 100.0;
@@ -233,9 +238,13 @@ static bool quad_for_target_at(SbTarget *target, SbQuad *quad, double x, double 
     quad->fx_brightness = fmax(-100, fmin(fx[SB_FX_BRIGHTNESS], 100)) / 100.0;
     quad->fx_ghost = 1.0 - (fmax(0, fmin(fx[SB_FX_GHOST], 100)) / 100.0);
   }
-  quad_finish(quad, direction, scale_x, scale_y, costume->center_x, costume->center_y, x, y);
+  if (target->turn_direction != direction) {
+    quad_turn(direction, &target->turn_cos, &target->turn_sin);
+    target->turn_direction = direction;
+  }
+  quad_finish(quad, direction, target->turn_cos, target->turn_sin, scale_x, scale_y, costume->center_x, costume->center_y, x, y);
 
-  bool straight = fmod(direction, 90.0) == 0;
+  bool straight = direction == 90.0 || fmod(direction, 90.0) == 0;
   bool full_size = fabs(scale_x) > 99 && fabs(scale_x) < 101 && fabs(scale_y) > 99 && fabs(scale_y) < 101;
   quad->touch_nearest = !(quad->effects & SB_FX_SHAPE_MASK) && straight && full_size;
   return quad->image != NULL;
@@ -251,7 +260,10 @@ void sb_quad_for_pen(SbQuad *quad) {
   quad->image = sb_render.pen_used ? &sb_render.pen.image : NULL;
   quad->skin_width = (double)sb_project.stage_width;
   quad->skin_height = (double)sb_project.stage_height;
-  quad_finish(quad, 90, 100, 100, quad->skin_width / 2.0, quad->skin_height / 2.0, 0, 0);
+  double c;
+  double s;
+  quad_turn(90, &c, &s);
+  quad_finish(quad, 90, c, s, 100, 100, quad->skin_width / 2.0, quad->skin_height / 2.0, 0, 0);
   quad->touch_nearest = true;
 }
 
@@ -477,7 +489,7 @@ static void draw_quad_rows(SbSurface *surface, const SbQuad *quad, const SbRect 
   bool shape = (quad->effects & SB_FX_SHAPE_MASK) != 0;
   bool tint = (quad->effects & SB_FX_COLOR_MASK) != 0;
   uint32_t ghost = ghosted ? (uint32_t)((quad->fx_ghost * 256.0) + 0.5) : 256;
-  bool straight = fmod(quad->direction, 90.0) == 0;
+  bool straight = quad->direction == 90.0 || fmod(quad->direction, 90.0) == 0;
   bool nearest = quad->is_bitmap && !shape && straight &&
     fabs(quad->scale_x * scale) > 99 && fabs(quad->scale_x * scale) < 101 &&
     fabs(quad->scale_y * scale) > 99 && fabs(quad->scale_y * scale) < 101;
