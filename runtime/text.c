@@ -151,10 +151,30 @@ void sb_fill_round_rect(SbImage *dst, double x, double y, double width, double h
   double center_y = y + (height / 2.0);
   double half_x = (width / 2.0) - radius;
   double half_y = (height / 2.0) - radius;
+  // columns safely away from the rounded ends, a full row of those needs no distance maths
+  double inner = half_x + fmin(0, radius - 0.5);
+  int solid_first = (int)ceil(center_x - inner) + 1;
+  int solid_last = (int)floor(center_x + inner) - 2;
+  solid_first = solid_first < x0 ? x0 : solid_first;
+  solid_last = solid_last >= x1 ? x1 - 1 : solid_last;
   for (int py = y0; py < y1; py++) {
     uint32_t *row = dst->pixels + ((size_t)py * (size_t)dst->width);
     double dy = fabs(((double)py + 0.5) - center_y) - half_y;
+    bool solid = dy <= radius - 0.5 && solid_first <= solid_last;
     for (int px = x0; px < x1; px++) {
+      if (solid && px == solid_first) {
+        if ((color >> 24) == 255) {
+          for (; px <= solid_last; px++) {
+            row[px] = color;
+          }
+        } else {
+          for (; px <= solid_last; px++) {
+            row[px] = sb_px_over(row[px], color);
+          }
+        }
+        px--;
+        continue;
+      }
       double dx = fabs(((double)px + 0.5) - center_x) - half_x;
       double outside_x = dx > 0 ? dx : 0;
       double outside_y = dy > 0 ? dy : 0;
