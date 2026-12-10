@@ -246,6 +246,8 @@ typedef struct PenJob {
   SbImage *image;
   int bands;
   int next;
+
+  struct PenDot *dot;
 } PenJob;
 
 #define PEN_QUEUE_MAX 16384
@@ -418,6 +420,7 @@ typedef struct PenDot {
   double thickness;
   double fx;
   double fy;
+  bool ready;
   int reach;
   int side;
 
@@ -428,11 +431,11 @@ typedef struct PenDot {
   uint16_t cover[DOT_SIDE_MAX * DOT_SIDE_MAX];
 } PenDot;
 
-static void dot_measure(PenDot *dot, double thickness, double fx, double fy) {
-  double reach = (thickness / 2.0) + 0.5;
-  dot->thickness = thickness;
-  dot->fx = fx;
-  dot->fy = fy;
+static void dot_measure(PenDot *dot) {
+  double reach = (dot->thickness / 2.0) + 0.5;
+  double fx = dot->fx;
+  double fy = dot->fy;
+  dot->ready = true;
   dot->reach = (int)ceil(reach + 0.5);
   dot->side = (dot->reach * 2) + 1;
   dot->row_first = dot->side;
@@ -460,13 +463,20 @@ static void dot_measure(PenDot *dot, double thickness, double fx, double fy) {
 }
 
 // pen down with no movement
-static void dot_rows(SbImage *image, const PenLine *line, PenDot *dot, int64_t band_first, int64_t band_last) {
+static bool dot_rows(SbImage *image, const PenLine *line, PenDot *dot, int64_t band_first, int64_t band_last) {
   double base_x = floor(line->ax);
   double base_y = floor(line->ay);
   double fx = line->ax - base_x;
   double fy = line->ay - base_y;
   if (dot->thickness != line->thickness || dot->fx != fx || dot->fy != fy) {
-    dot_measure(dot, line->thickness, fx, fy);
+    dot->thickness = line->thickness;
+    dot->fx = fx;
+    dot->fy = fy;
+    dot->ready = false;
+    return false;
+  }
+  if (!dot->ready) {
+    dot_measure(dot);
   }
   int64_t left = (int64_t)base_x - dot->reach;
   int64_t top = (int64_t)base_y - dot->reach;
@@ -488,6 +498,7 @@ static void dot_rows(SbImage *image, const PenLine *line, PenDot *dot, int64_t b
       }
     }
   }
+  return true;
 }
 
 static void pen_band(void *context, int band, int bands) {
@@ -495,8 +506,9 @@ static void pen_band(void *context, int band, int bands) {
   (void)bands;
   PenJob *job = context;
   int64_t height = job->image->height;
-  PenDot dot;
-  dot.thickness = -1;
+  PenDot local;
+  local.thickness = -1;
+  PenDot *dot = job->dot ? job->dot : &local;
   for (;;) {
     int mine = __atomic_fetch_add(&job->next, 1, __ATOMIC_RELAXED);
     if (mine >= job->bands) {
@@ -506,14 +518,15 @@ static void pen_band(void *context, int band, int bands) {
     int64_t last = ((height * (mine + 1)) / job->bands) - 1;
     for (size_t i = 0; i < job->count; i++) {
       const PenLine *line = &job->lines[i];
-      if (line->ax == line->bx && line->ay == line->by && line->thickness <= DOT_THICKNESS_MAX) {
-        dot_rows(job->image, line, &dot, first, last);
-      } else {
+      bool small_dot = line->ax == line->bx && line->ay == line->by && line->thickness <= DOT_THICKNESS_MAX;
+      if (!small_dot || !dot_rows(job->image, line, dot, first, last)) {
         line_rows(job->image, line, first, last);
       }
     }
   }
 }
+
+static PenDot flush_dot = {.thickness = -1};
 
 void sb_pen_flush(void) {
   if (pen_queue_len == 0) {
@@ -525,6 +538,7 @@ void sb_pen_flush(void) {
   job.image = &sb_render.pen.image;
   job.bands = 1;
   job.next = 0;
+  job.dot = &flush_dot;
   bool heavy = pen_queue_work > PEN_HEAVY_WORK && sb_pool_size() > 0;
   pen_queue_len = 0;
   pen_queue_work = 0;
@@ -532,6 +546,7 @@ void sb_pen_flush(void) {
     pen_band(&job, 0, 1);
     return;
   }
+  job.dot = NULL;
   job.bands = (sb_pool_size() + 1) * 4;
   if (job.bands > job.image->height) {
     job.bands = job.image->height;
