@@ -539,13 +539,30 @@ void sb_pen_flush(void) {
   sb_pool_run(pen_band, &job);
 }
 
+static void pen_inked(int64_t row_first, int64_t row_last) {
+  if (sb_render.pen_row_first > sb_render.pen_row_last) {
+    sb_render.pen_row_first = (int32_t)row_first;
+    sb_render.pen_row_last = (int32_t)row_last;
+    return;
+  }
+  if (row_first < sb_render.pen_row_first) {
+    sb_render.pen_row_first = (int32_t)row_first;
+  }
+  if (row_last > sb_render.pen_row_last) {
+    sb_render.pen_row_last = (int32_t)row_last;
+  }
+}
+
 void sb_pen_clear(void) {
   pen_queue_len = 0;
   pen_queue_work = 0;
-  if (sb_render.pen.image.pixels) {
-    size_t count = (size_t)sb_render.pen.image.width * (size_t)sb_render.pen.image.height;
-    memset(sb_render.pen.image.pixels, 0, count * sizeof(uint32_t));
+  if (sb_render.pen.image.pixels && sb_render.pen_row_first <= sb_render.pen_row_last) {
+    size_t width = (size_t)sb_render.pen.image.width;
+    size_t rows = (size_t)(sb_render.pen_row_last - sb_render.pen_row_first) + 1;
+    memset(sb_render.pen.image.pixels + ((size_t)sb_render.pen_row_first * width), 0, rows * width * sizeof(uint32_t));
   }
+  sb_render.pen_row_first = 0;
+  sb_render.pen_row_last = -1;
   sb_render.pen_version++;
   sb_request_redraw();
 }
@@ -588,6 +605,7 @@ static void draw_line(const SbPenState *pen, double x0, double y0, double x1, do
     return;
   }
 
+  pen_inked(row_first, row_last);
   if (!pen_queue) {
     pen_queue = malloc(PEN_QUEUE_MAX * sizeof(PenLine));
   }
@@ -628,6 +646,7 @@ void sb_pen_stamp(SbTarget *self) {
   }
   sb_render_pen_surface();
   sb_pen_flush();
+  pen_inked(0, sb_render.pen.image.height - 1);
   sb_draw_quad(&sb_render.pen, &quad, &bounds);
   pen_touched();
 }

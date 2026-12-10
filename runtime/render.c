@@ -1417,15 +1417,31 @@ void sb_render_pen_surface(void) {
 
 static void draw_pen_rows(SbSurface *surface, int64_t first, int64_t last) {
   const SbImage *pen = &sb_render.pen.image;
+  first = first < sb_render.pen_row_first ? sb_render.pen_row_first : first;
+  last = last > sb_render.pen_row_last ? sb_render.pen_row_last : last;
+  if (first > last) {
+    return;
+  }
   size_t width = (size_t)pen->width;
   uint32_t *out = surface->image.pixels + ((size_t)first * width);
   const uint32_t *in = pen->pixels + ((size_t)first * width);
   size_t count = (size_t)(last - first + 1) * width;
-  for (size_t i = 0; i < count; i++) {
-    uint32_t pixel = in[i];
-    if (pixel) {
-      out[i] = sb_px_over(out[i], pixel);
+  size_t i = 0;
+  for (; i + 1 < count; i += 2) {
+    uint64_t pair;
+    memcpy(&pair, in + i, sizeof(pair));
+    if (pair == 0) {
+      continue;
     }
+    if ((pair & 0xFF000000FF000000ull) == 0xFF000000FF000000ull) {
+      memcpy(out + i, &pair, sizeof(pair));
+      continue;
+    }
+    out[i] = sb_px_over(out[i], in[i]);
+    out[i + 1] = sb_px_over(out[i + 1], in[i + 1]);
+  }
+  for (; i < count; i++) {
+    out[i] = sb_px_over(out[i], in[i]);
   }
 }
 
@@ -1621,6 +1637,7 @@ void sb_render_init(void) {
   if (sb_render.scale < 1) {
     sb_render.scale = 2;
   }
+  sb_render.pen_row_last = -1;
   sb_text_init();
   if (sb_rt.headless) {
     return;

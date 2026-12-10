@@ -94,6 +94,9 @@ typedef struct SbRenderState {
   SbSurface pen;
   bool pen_used;
   uint64_t pen_version;
+
+  int32_t pen_row_first;
+  int32_t pen_row_last;
   int32_t scale;
   SbSkin *skins;
   uint64_t last_hash;
