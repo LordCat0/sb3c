@@ -390,7 +390,15 @@ SB_INLINE uint32_t sample_linear_fixed(const SbImage *image, int64_t fx, int64_t
   uint32_t wy = (uint32_t)((fy >> 8) & 0xFF);
   if (SB_LIKELY(x >= 0 && y >= 0 && x + 1 < image->width && y + 1 < image->height)) {
     const uint32_t *row = image->pixels + ((size_t)y * (size_t)image->width) + (size_t)x;
-    return blend_four(row[0], row[1], row[image->width], row[image->width + 1], wx, wy);
+    uint32_t p00 = row[0];
+    uint32_t p01 = row[1];
+    uint32_t p10 = row[image->width];
+    uint32_t p11 = row[image->width + 1];
+    // flat patches of color and empty space need no blending at all
+    if (p00 == p01 && p10 == p11 && p00 == p10) {
+      return p00;
+    }
+    return blend_four(p00, p01, p10, p11, wx, wy);
   }
   return blend_four(texel(image, x, y), texel(image, x + 1, y), texel(image, x, y + 1), texel(image, x + 1, y + 1), wx, wy);
 }
@@ -601,7 +609,11 @@ static void draw_quad_rows(SbSurface *surface, const SbQuad *quad, const SbRect 
           continue;
         }
         if (tint) {
-          pixel = effect_color(quad, pixel, false);
+          if (pixel != tint_in) {
+            tint_in = pixel;
+            tint_out = effect_color(quad, pixel, false);
+          }
+          pixel = tint_out;
         }
         if (ghost != 256) {
           pixel = sb_px_scale(pixel, ghost);
