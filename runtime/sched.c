@@ -620,7 +620,8 @@ void sb_stop_other_scripts(SbTarget *self) {
 
 void sb_green_flag(void) {
   sb_runtime_stop_all();
-  sb_rt.current_msecs = floor(sb_clock_ms());
+  // scratch only checks the clock once a frame
+  sb_rt.current_msecs = floor(sb_clock_ms() - sb_rt.step_time);
   sb_reset_timer();
   sb_targets_on_green_flag();
   sb_start_hats(SB_HAT_FLAG, 0, NULL, NULL);
