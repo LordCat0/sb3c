@@ -28,6 +28,19 @@ static void layout_view(int image_width, int image_height) {
   view_y = (window_height - view_height) / 2;
 }
 
+static void paint_bars(HDC dc) {
+  int view_right = view_x + view_width;
+  int view_bottom = view_y + view_height;
+  if (view_width < window_width) {
+    PatBlt(dc, 0, 0, view_x, window_height, BLACKNESS);
+    PatBlt(dc, view_right, 0, window_width - view_right, window_height, BLACKNESS);
+  }
+  if (view_height < window_height) {
+    PatBlt(dc, 0, 0, window_width, view_y, BLACKNESS);
+    PatBlt(dc, 0, view_bottom, window_width, window_height - view_bottom, BLACKNESS);
+  }
+}
+
 static void paint(HDC dc) {
   if (!shown || !shown->pixels) {
     return;
@@ -42,9 +55,7 @@ static void paint(HDC dc) {
   info.bmiHeader.biPlanes = 1;
   info.bmiHeader.biBitCount = 32;
   info.bmiHeader.biCompression = BI_RGB;
-  if (view_width != window_width || view_height != window_height) {
-    PatBlt(dc, 0, 0, window_width, window_height, BLACKNESS);
-  }
+  paint_bars(dc);
   SetStretchBltMode(dc, COLORONCOLOR);
   StretchDIBits(dc, view_x, view_y, view_width, view_height, 0, 0, shown->width, shown->height, shown->pixels, &info, DIB_RGB_COLORS, SRCCOPY);
 }
