@@ -1,5 +1,6 @@
 import type { AssetSlot, AssetTable } from '../compiler/cgen';
 import type { Program } from '../compiler/ir';
+import type { AssetBundle, AssetFile } from '../toolchain/toolchain';
 import { ImageProbe } from './image';
 import { SvgRasterizer } from './svg';
 
@@ -20,12 +21,13 @@ export const ASSET_KIND = {
   sound: 3
 } as const;
 
-export class AssetPacker implements AssetTable {
+export class AssetPacker implements AssetTable, AssetBundle {
   readonly entries: Array<{ offset: number; size: number }> = [];
   readonly warnings: string[] = [];
   private readonly program: Program;
-  private readonly files: Map<string, Uint8Array>;
+  private readonly sources: Map<string, Uint8Array>;
   private readonly chunks: Uint8Array[] = [];
+  private readonly named = new Map<string, AssetFile>();
   private readonly costumes = new Map<string, AssetSlot>();
   private readonly sounds = new Map<string, AssetSlot>();
   private readonly cache = new Map<string, AssetSlot>();
@@ -34,7 +36,7 @@ export class AssetPacker implements AssetTable {
 
   constructor(program: Program, files: Map<string, Uint8Array>) {
     this.program = program;
-    this.files = files;
+    this.sources = files;
   }
 
   pack(): void {
@@ -65,11 +67,11 @@ export class AssetPacker implements AssetTable {
         const key = `sound:${sound.md5ext}`;
         let slot = this.cache.get(key);
         if (!slot) {
-          const data = this.files.get(sound.md5ext);
+          const data = this.sources.get(sound.md5ext);
           if (data) {
             slot = {
               ...EMPTY_SLOT,
-              asset: this.add(data),
+              asset: this.add(sound.md5ext, data),
               kind: ASSET_KIND.sound
             };
           } else {
@@ -85,7 +87,19 @@ export class AssetPacker implements AssetTable {
     }
   }
 
-  private add(data: Uint8Array): number {
+  private add(name: string, data: Uint8Array): number {
+
+    let safeName = name.replace(/[^\w.-]/g, '_').replace(/^\.+/, '_');
+    let file = this.named.get(safeName);
+    while (file && Buffer.compare(file.data, data) !== 0) {
+      safeName = `_${safeName}`;
+      file = this.named.get(safeName);
+    }
+    if (file) {
+      file.offsets.push(this.size);
+    } else {
+      this.named.set(safeName, { name: safeName, data, offsets: [this.size] });
+    }
     this.entries.push({ offset: this.size, size: data.length });
     this.chunks.push(data);
     this.size += data.length;
@@ -97,7 +111,7 @@ export class AssetPacker implements AssetTable {
     format: string,
     bitmapResolution: number
   ): AssetSlot {
-    const data = this.files.get(md5ext);
+    const data = this.sources.get(md5ext);
     if (!data) {
       this.warnings.push(
         `costume file ${md5ext} is missing, it will be invisible`
@@ -115,7 +129,7 @@ export class AssetPacker implements AssetTable {
         return EMPTY_SLOT;
       }
       return {
-        asset: this.add(rendered.png),
+        asset: this.add(`${md5ext.replace(/\.svg$/i, '')}.png`, rendered.png),
         kind: ASSET_KIND.vector,
         width: rendered.width,
         height: rendered.height,
@@ -132,7 +146,7 @@ export class AssetPacker implements AssetTable {
     }
     const resolution = bitmapResolution > 0 ? bitmapResolution : 1;
     return {
-      asset: this.add(data),
+      asset: this.add(md5ext, data),
       kind: ASSET_KIND.bitmap,
       width: size.width / resolution,
       height: size.height / resolution,
@@ -151,8 +165,12 @@ export class AssetPacker implements AssetTable {
   }
 
   // adds a file that is not a costume or sound, like the font for speech bubbles
-  extra(data: Uint8Array): number {
-    return this.add(data);
+  extra(name: string, data: Uint8Array): number {
+    return this.add(name, data);
+  }
+
+  files(): AssetFile[] {
+    return [...this.named.values()];
   }
 
   data(): Uint8Array {

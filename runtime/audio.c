@@ -59,6 +59,9 @@ static bool device_ready;
 static bool lock_ready;
 static int64_t next_handle = 1;
 static double virtual_clock;
+#if defined(__EMSCRIPTEN__)
+static volatile double last_heard = -INFINITY;
+#endif
 
 static void audio_lock(void) {
   if (lock_ready) {
@@ -143,6 +146,9 @@ static void device_callback(ma_device *dev, void *output, const void *input, ma_
   (void)input;
   float *out = (float *)output;
   memset(out, 0, sizeof(float) * 2 * frames);
+#if defined(__EMSCRIPTEN__)
+  last_heard = sb_clock_ms();
+#endif
   ma_mutex_lock(&lock);
   mix(out, frames);
   ma_mutex_unlock(&lock);
@@ -153,10 +159,19 @@ static void device_callback(ma_device *dev, void *output, const void *input, ma_
 
 // sounds still wait so scripts wait correctly
 static void advance_silently(void) {
+#if defined(__EMSCRIPTEN__)
+  // browsers may not play sound until the user clicks
+  double now = sb_clock_ms();
+  if (device_ready && now - last_heard < 1000.0) {
+    virtual_clock = now;
+    return;
+  }
+#else
   if (device_ready) {
     return;
   }
   double now = sb_clock_ms();
+#endif
   double elapsed = now - virtual_clock;
   virtual_clock = now;
   if (elapsed <= 0) {

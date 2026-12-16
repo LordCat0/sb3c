@@ -43,6 +43,15 @@ interface CachedVariable {
   written: boolean;
 }
 
+// the end of a loop lap, kept in pieces so a web build can move the loop elsewhere
+interface LapEnd {
+  first: number;
+  last: number;
+  busy: string;
+  pause: string[];
+  carryOn: string[];
+}
+
 // hands out names for text constants shared by the whole program
 export interface ConstantPool {
   string(text: string): string;
@@ -75,10 +84,19 @@ export class FunctionEmitter {
   private frame: Frame;
   private controlDepth = 0;
   private entersWarp = false;
+  private countsLaps = false;
+  // web builds lift their innermost loops into functions of their own
+  private readonly liftLoops: boolean;
+  private readonly lifted: string[] = [];
+  private readonly locals = new Map<string, string>();
+  private readonly lapEnds: LapEnd[] = [];
+  private pauses = 0;
+  private name = '';
 
-  constructor(sprite: Sprite, pool: ConstantPool) {
+  constructor(sprite: Sprite, pool: ConstantPool, liftLoops = false) {
     this.sprite = sprite;
     this.pool = pool;
+    this.liftLoops = liftLoops;
     this.frame = this.newFrame(null, false, [], 0);
   }
 
@@ -101,16 +119,22 @@ export class FunctionEmitter {
   }
 
   emitScript(name: string, body: Stmt[]): string {
+    this.name = name;
     this.planCache(body, false);
     this.reloadAll();
     this.block(body);
     this.flushAll();
-    return `static void ${name}(SbTarget *self) {\n${this.lines.join('\n')}\n}\n`;
+    return this.finish(`static void ${name}(SbTarget *self)`);
   }
 
   emitProcedure(variant: ProcVariant): string {
     const proc = variant.proc;
+    this.name = variant.name;
     const args = proc.argNames.map((_, index): Code => {
+      this.locals.set(
+        `a0_${index}`,
+        Types.isNum(proc.argTy[index]) ? 'double' : 'SbValue'
+      );
       return {
         code: `a0_${index}`,
         rep: Types.isNum(proc.argTy[index]) ? 'num' : 'val',
@@ -129,7 +153,7 @@ export class FunctionEmitter {
           : 'return sb_str(&sb_str_empty);'
       );
     }
-    return `${FunctionEmitter.procSignature(variant)} {\n${this.lines.join('\n')}\n}\n`;
+    return this.finish(FunctionEmitter.procSignature(variant));
   }
 
   emitPredicate(name: string, predicate: Expr): string {
@@ -157,6 +181,19 @@ export class FunctionEmitter {
     };
   }
 
+  private finish(signature: string): string {
+    if (this.countsLaps) {
+      this.lines.unshift('  SB_LAPS(laps);');
+    }
+    return `${this.lifted.join('')}${signature} {\n${this.lines.join('\n')}\n}\n`;
+  }
+
+  private declare(type: string, name: string, value?: string): void {
+    this.locals.set(name, type);
+    const start = value === undefined ? '' : ` = ${value}`;
+    this.line(`${type}${type.endsWith('*') ? '' : ' '}${name}${start};`);
+  }
+
   private line(text: string): void {
     this.lines.push(`${'  '.repeat(this.indent)}${text}`);
   }
@@ -173,8 +210,7 @@ export class FunctionEmitter {
 
   private temp(rep: Rep, code: string): string {
     const name = `t${this.temps++}`;
-    const type = C_TYPES[rep];
-    this.line(`${type}${type.endsWith('*') ? '' : ' '}${name} = ${code};`);
+    this.declare(C_TYPES[rep], name, code);
     return name;
   }
 
@@ -332,7 +368,7 @@ export class FunctionEmitter {
         isNum,
         written: written.has(variable)
       });
-      this.line(`${isNum ? 'double' : 'SbValue'} ${local};`);
+      this.declare(isNum ? 'double' : 'SbValue', local);
     }
   }
 
@@ -406,23 +442,101 @@ export class FunctionEmitter {
 
   // the end of a loop lap, where scratch lets everybody else have a go
   private loopYield(): void {
-    if (this.frame.warp) {
-      this.open('if (SB_UNLIKELY(sb_stuck)) {');
-      this.flushAll();
-      this.line('sb_warp_stuck();');
-      this.reloadAll();
-      this.close();
-      return;
-    }
-    this.open('if (SB_UNLIKELY(sb_yield_flags.all)) {');
+    this.countsLaps = true;
+    const warp = this.frame.warp;
+    const busy = warp ? 'sb_warp_busy(laps)' : 'sb_loop_busy(laps)';
+    const first = this.lines.length;
+    this.open(`if (${busy}) {`);
     this.flushAll();
-    this.line('sb_yield();');
+    this.line(warp ? 'sb_warp_stuck();' : 'sb_yield();');
     this.reloadAll();
-    if (this.entersWarp) {
+    const pause = this.lines.slice(first + 1);
+    const carryOn = !warp && this.entersWarp ? ['sb_quick_yield();'] : [];
+    if (carryOn.length > 0) {
       this.close('} else {');
       this.indent++;
-      this.line('sb_quick_yield();');
+      carryOn.forEach((text) => this.line(text));
     }
+    this.close();
+    this.lapEnds.push({ first, last: this.lines.length, busy, pause, carryOn });
+  }
+
+  // browsers can only pause code that was rewritten for it, which makes loops crawl.
+  // so the innermost ones move into a function that never pauses, it just returns
+  // when somebody else needs a turn and gets called again to carry on
+  private loop(emit: () => void): void {
+    const start = this.lines.length;
+    const outer = [...this.locals.keys()];
+    const lapEnds = this.lapEnds.length;
+    const pauses = this.pauses;
+    emit();
+    const innermost =
+      this.lapEnds.length === lapEnds + 1 && this.pauses === pauses;
+    if (this.liftLoops && innermost) {
+      this.liftLoop(start, outer, this.lapEnds[lapEnds]);
+    }
+  }
+
+  private liftLoop(start: number, outer: string[], lapEnd: LapEnd): void {
+    const spare = '  '.repeat(this.indent - 1).length;
+    const tidy = (text: string): string => text.slice(spare);
+    const before = this.lines.slice(start, lapEnd.first).map(tidy);
+    const after = this.lines.slice(lapEnd.last).map(tidy);
+    const code = [...before, ...after].join('\n');
+    const leaves = [...code.matchAll(/\bgoto (\w+);/g)].some(
+      ([, label]) => !code.includes(`${label}: ;`)
+    );
+    if (leaves || /\breturn\b/.test(code)) {
+      return;
+    }
+
+    const names = new Set(code.match(/(?<![\w.])[a-z]\d+(_\d+)?\b/g));
+    const used = outer.filter((name) => names.has(name));
+    const written = used.filter((name) =>
+      new RegExp(`(?<![\\w.])${name}(--| [-+]?= )`).test(code)
+    );
+    const field = (name: string): string => {
+      const type = this.locals.get(name) as string;
+      return `${type}${type.endsWith('*') ? '' : ' '}${name}`;
+    };
+    const lifted = `${this.name}_l${this.lifted.length}`;
+    const params = ['SbTarget *self', ...used.map(field)];
+    const fields = written.map((name) => `  ${field(name)};`);
+    this.lifted.push(
+      [
+        `struct ${lifted} {`,
+        ...fields,
+        '};',
+        '',
+        `SB_LIFTED static bool ${lifted}(${params.join(', ')}, struct ${lifted} *out) {`,
+        '  SB_LAPS(laps);',
+        '  bool busy = false;',
+        ...before,
+        `    if (${lapEnd.busy}) {`,
+        '      busy = true;',
+        '      break;',
+        '    }',
+        ...lapEnd.carryOn.map((text) => `    ${text}`),
+        ...after,
+        ...written.map((name) => `  out->${name} = ${name};`),
+        '  return busy;',
+        '}',
+        '',
+        ''
+      ].join('\n')
+    );
+
+    const takeBack = (): void => {
+      written.forEach((name) => this.line(`${name} = out.${name};`));
+    };
+    this.lines.length = start;
+    this.open('{');
+    this.line(`struct ${lifted} out;`);
+    this.open(`while (${lifted}(${['self', ...used, '&out'].join(', ')})) {`);
+    takeBack();
+    this.lines.push(...lapEnd.pause);
+    this.close();
+    takeBack();
     this.close();
   }
 
@@ -517,16 +631,18 @@ export class FunctionEmitter {
         this.repeat(stmt.times, stmt.body);
         break;
       case 'forever':
-        this.scoped(true, () => {
-          this.open('for (;;) {');
-          this.nested(stmt.body);
-          this.loopYield();
-          this.close();
-        });
+        this.scoped(true, () =>
+          this.loop(() => {
+            this.open('for (;;) {');
+            this.nested(stmt.body);
+            this.loopYield();
+            this.close();
+          })
+        );
         break;
       case 'while':
         this.scoped(true, () =>
-          this.whileLoop(stmt.condition, stmt.until, stmt.body)
+          this.loop(() => this.whileLoop(stmt.condition, stmt.until, stmt.body))
         );
         break;
       case 'for_each':
@@ -634,14 +750,24 @@ export class FunctionEmitter {
     } else {
       count = `sb_repeat_count(${this.num(times)})`;
     }
-    this.scoped(true, () => {
-      this.open(
-        `for (int64_t ${counter} = ${count}; ${counter} > 0; ${counter}--) {`
-      );
-      this.nested(body);
-      this.loopYield();
-      this.close();
-    });
+    if (this.liftLoops) {
+      this.declare('int64_t', counter, count);
+    }
+    this.scoped(true, () =>
+      this.loop(() => {
+        if (this.liftLoops) {
+          this.open(`while (${counter} > 0) {`);
+          this.line(`${counter}--;`);
+        } else {
+          this.open(
+            `for (int64_t ${counter} = ${count}; ${counter} > 0; ${counter}--) {`
+          );
+        }
+        this.nested(body);
+        this.loopYield();
+        this.close();
+      })
+    );
   }
 
   private whileLoop(condition: Expr, until: boolean, body: Stmt[]): void {
@@ -666,45 +792,50 @@ export class FunctionEmitter {
   private forEach(variable: Variable, count: Expr, body: Stmt[]): void {
     const index = `i${this.temps++}`;
     this.open('{');
-    this.line(`double ${index} = 0.0;`);
-    this.open('for (;;) {');
-    // scratch asks for the count again on every lap, and NaN ends the loop
-    const limit = this.numberOrNan(count);
-    this.open(`if (!(${index} < ${limit})) {`);
-    this.line('break;');
-    this.close();
-    this.line(`${index} += 1.0;`);
-    const cached = this.cache.get(variable);
-    if (Types.isNum(variable.ty)) {
-      this.line(
-        `${cached ? cached.local : `${this.storage(variable)}.d`} = ${index};`
-      );
-    } else {
-      this.line(
-        `${cached ? cached.local : this.storage(variable)} = sb_num(${index});`
-      );
-    }
-    this.wrote(variable, true);
-    this.nested(body);
-    this.loopYield();
-    this.close();
+    this.declare('double', index, '0.0');
+    this.loop(() => {
+      this.open('for (;;) {');
+      // scratch asks for the count again on every lap, and NaN ends the loop
+      const limit = this.numberOrNan(count);
+      this.open(`if (!(${index} < ${limit})) {`);
+      this.line('break;');
+      this.close();
+      this.line(`${index} += 1.0;`);
+      const cached = this.cache.get(variable);
+      if (Types.isNum(variable.ty)) {
+        this.line(
+          `${cached ? cached.local : `${this.storage(variable)}.d`} = ${index};`
+        );
+      } else {
+        this.line(
+          `${cached ? cached.local : this.storage(variable)} = sb_num(${index});`
+        );
+      }
+      this.wrote(variable, true);
+      this.nested(body);
+      this.loopYield();
+      this.close();
+    });
     this.close();
   }
 
   private waitUntil(condition: Expr): void {
-    this.open('for (;;) {');
-    const code = this.bool(condition);
-    this.open(`if (${code}) {`);
-    this.line('break;');
-    this.close();
-    if (this.frame.warp) {
-      this.flushAll();
-      this.line('sb_warp_wait();');
-      this.reloadAll();
-    } else {
-      this.loopYield();
-    }
-    this.close();
+    this.loop(() => {
+      this.open('for (;;) {');
+      const code = this.bool(condition);
+      this.open(`if (${code}) {`);
+      this.line('break;');
+      this.close();
+      if (this.frame.warp) {
+        this.flushAll();
+        this.line('sb_warp_wait();');
+        this.pauses++;
+        this.reloadAll();
+      } else {
+        this.loopYield();
+      }
+      this.close();
+    });
   }
 
   // stop this script, or return from a procedure
@@ -789,8 +920,10 @@ export class FunctionEmitter {
       if (wantResult && proc.returns) {
         inner.result = `r${inner.id}`;
         inner.resultIsNum = resultIsNum;
-        this.line(
-          `${resultIsNum ? 'double' : 'SbValue'} ${inner.result} = ${resultIsNum ? '0.0' : 'sb_str(&sb_str_empty)'};`
+        this.declare(
+          resultIsNum ? 'double' : 'SbValue',
+          inner.result,
+          resultIsNum ? '0.0' : 'sb_str(&sb_str_empty)'
         );
       }
       const savedDepth = this.controlDepth;
@@ -884,6 +1017,9 @@ export class FunctionEmitter {
     const call = `${spec.fn}(${this.runtimeArgs(spec, args)});`;
     if (spec.yields || spec.readsVars || spec.exits) {
       this.flushAll();
+    }
+    if (spec.yields || spec.exits) {
+      this.pauses++;
     }
     this.line(call);
     if (spec.yields) {

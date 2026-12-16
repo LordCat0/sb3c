@@ -1482,7 +1482,7 @@ static void frame_band(void *context, int band, int bands) {
   frame_rows(job, (height * band) / bands, ((height * (band + 1)) / bands) - 1);
 }
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(SB_SOLO)
 
 #include <pthread.h>
 #include <unistd.h>

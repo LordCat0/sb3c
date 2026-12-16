@@ -7,16 +7,23 @@ import { CodeGenerator, type CodegenOptions } from './compiler/cgen';
 import { IrGenerator } from './compiler/irgen';
 import { ProjectLoader } from './sb3/load';
 import { Toolchain, type BuildOptions } from './toolchain/toolchain';
+import { WebToolchain } from './toolchain/web';
 
 const HELP = `usage: sb3c <project.sb3> [options]
 
-compiles a scratch project into a standalone executable
+compiles a scratch project into a standalone executable or a web page
 
 options:
-  -o, --output <file>   where to put the executable
+  -o, --output <file>   where to put the result, the extension picks what you get:
+                          .exe or none  an executable
+                          .html         one web page with everything inside
+                          .zip          a web page with its assets in a folder (recommended)
+                          .wasm         a wasm file and the script that runs it
+                        the last three need Emscripten
   -O<level>             optimization level handed to the C compiler (default O2)
   --emit-c <file>       also save the generated C
-  --cc <compiler>       C compiler to use (default: gcc, clang or cc)
+  --cc <compiler>       C compiler to use (default: gcc, clang or cc,
+                        or emcc for web builds)
   --cflag <flag>        extra flag for the C compiler, can be repeated
   --fps <n>             frames per second (default 30)
   --turbo               start in turbo mode
@@ -52,7 +59,8 @@ class Cli {
     maxClones: 300,
     listLimit: 200000,
     title: '',
-    username: ''
+    username: '',
+    web: false
   };
 
   private parse(args: string[]): boolean {
@@ -122,6 +130,9 @@ class Cli {
       this.codegen.title = name;
     }
 
+    const format = WebToolchain.formatOf(this.build.output);
+    this.codegen.web = format !== null;
+
     const loaded = ProjectLoader.load(input);
     const program = new IrGenerator(loaded.project).generate();
     new Analyzer(program).run();
@@ -132,7 +143,9 @@ class Cli {
     assets.pack();
     // speech bubbles and monitors need a font to write with
     const fontPath = SvgRasterizer.fontPath('NotoSans-Medium.ttf');
-    const fontAsset = fontPath ? assets.extra(readFileSync(fontPath)) : -1;
+    const fontAsset = fontPath
+      ? assets.extra('NotoSans-Medium.ttf', readFileSync(fontPath))
+      : -1;
     for (const warning of assets.warnings) {
       console.error(`warning: ${warning}`);
     }
@@ -145,7 +158,10 @@ class Cli {
     if (this.emitC) {
       writeFileSync(this.emitC, source);
     }
-    new Toolchain(this.build).build(source, assets.data());
+    const toolchain = format
+      ? new WebToolchain(this.build, format, this.codegen.title)
+      : new Toolchain(this.build);
+    toolchain.build(source, assets);
     return 0;
   }
 }

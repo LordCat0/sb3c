@@ -24,17 +24,35 @@ export interface BuildOptions {
   extraFlags: string[];
 }
 
+export interface AssetFile {
+  name: string;
+  data: Uint8Array;
+  // the same file can fill more than one spot
+  offsets: number[];
+}
+
+export interface AssetBundle {
+  data(): Uint8Array;
+  files(): AssetFile[];
+}
+
 export class ToolchainError extends Error {}
 
 export class Toolchain {
-  private readonly options: BuildOptions;
-  private readonly compiler: string;
-  private readonly runtimeDir: string;
+  protected readonly options: BuildOptions;
+  protected readonly compilerName: string = 'C';
+  protected readonly compiler: string;
+  protected readonly runtimeDir: string;
 
   constructor(options: BuildOptions) {
     this.options = options;
-    this.compiler = Toolchain.findCompiler(options.compiler);
+    this.compiler = this.findCompiler();
     this.runtimeDir = Toolchain.findRuntime();
+  }
+
+  // windows only runs batch files through its shell
+  protected static needsShell(command: string): boolean {
+    return process.platform === 'win32' && /\.(bat|cmd)$/i.test(command);
   }
 
   private static works(command: string): boolean {
@@ -42,9 +60,9 @@ export class Toolchain {
     return result.status === 0;
   }
 
-  private static findCompiler(requested: string | null): string {
+  protected findCompiler(): string {
     const candidates = [
-      requested,
+      this.options.compiler,
       process.env.SB3C_CC,
       process.env.CC,
       'gcc',
@@ -75,7 +93,7 @@ export class Toolchain {
   }
 
   // the flags that keep floating point maths identical to javascript
-  private flags(): string[] {
+  protected flags(): string[] {
     const flags = [
       '-std=gnu11',
       `-${this.options.optimization}`,
@@ -84,7 +102,10 @@ export class Toolchain {
       '-ffp-contract=off',
       '-fno-strict-aliasing',
       '-fomit-frame-pointer',
-      `-I${this.runtimeDir}`
+      `-I${this.runtimeDir}`,
+      // asserts remember which file they live in, and that path has a username in it so lets not expose it
+      // (learned this the hard way)
+      `-fmacro-prefix-map=${this.runtimeDir}=runtime`
     ];
     // a compiler that works these out early can land one bit off the real maths library
     for (const name of [
@@ -109,14 +130,20 @@ export class Toolchain {
     return flags;
   }
 
-  private run(args: string[]): void {
+  protected run(args: string[]): void {
     if (this.options.verbose) {
       console.error(`${this.compiler} ${args.join(' ')}`);
     }
-    const result = spawnSync(this.compiler, args, { encoding: 'utf8' });
+    const shell = Toolchain.needsShell(this.compiler);
+    const result = spawnSync(
+      shell ? `"${this.compiler}"` : this.compiler,
+      shell ? args.map((arg) => `"${arg}"`) : args,
+      { encoding: 'utf8', shell }
+    );
+
     if (result.status !== 0) {
       throw new ToolchainError(
-        `the C compiler failed:\n${result.stderr || result.stdout}`
+        `the ${this.compilerName} compiler failed:\n${result.stderr || result.stdout}`
       );
     }
   }
@@ -131,7 +158,10 @@ export class Toolchain {
       .sort();
     const hash = createHash('sha256');
     hash.update(
-      execFileSync(this.compiler, ['--version'], { encoding: 'utf8' })
+      execFileSync(this.compiler, ['--version'], {
+        encoding: 'utf8',
+        shell: Toolchain.needsShell(this.compiler)
+      })
     );
     hash.update(this.flags().join(' '));
     for (const name of [...sources, ...headers]) {
@@ -197,6 +227,12 @@ export class Toolchain {
       '  .globl sb_asset_data',
       '  .p2align 4',
       'sb_asset_data:',
+      '#elif defined(__wasm__)',
+      '  .section .rodata.sb_asset_data,"",@',
+      '  .globl sb_asset_data',
+      '  .type sb_asset_data,@object',
+      '  .p2align 4',
+      'sb_asset_data:',
       '#else',
       '  .section .rodata',
       '  .globl sb_asset_data',
@@ -204,43 +240,59 @@ export class Toolchain {
       'sb_asset_data:',
       '#endif',
       `  .incbin ${JSON.stringify(blobPath)}`,
-      '#if defined(__linux__)',
+      '#if defined(__wasm__)',
+      '  .size sb_asset_data, . - sb_asset_data',
+      '#elif defined(__linux__)',
       '  .section .note.GNU-stack,"",%progbits',
       '#endif',
       ''
     ].join('\n');
   }
 
-  build(source: string, assets: Uint8Array | null): void {
+  protected assetInput(workDir: string, assets: AssetBundle): string {
+    const blobPath = join(workDir, 'assets.bin');
+    const assetPath = join(workDir, 'assets.S');
+    writeFileSync(blobPath, assets.data());
+    writeFileSync(assetPath, Toolchain.assetSource(blobPath));
+    return assetPath;
+  }
+
+  protected link(
+    inputs: string[],
+    _workDir: string,
+    _assets: AssetBundle
+  ): void {
+    this.run([
+      ...this.flags(),
+      '-w',
+      ...inputs,
+      '-o',
+      this.options.output,
+      ...this.libraries()
+    ]);
+  }
+
+  build(source: string, assets: AssetBundle): void {
     const workDir = join(tmpdir(), `sb3c-${process.pid}-${Date.now()}`);
     mkdirSync(workDir, { recursive: true });
     try {
       const sourcePath = join(workDir, 'project.c');
       writeFileSync(sourcePath, source);
       const inputs = [sourcePath];
-      if (assets && assets.length > 0) {
-        const blobPath = join(workDir, 'assets.bin');
-        const assetPath = join(workDir, 'assets.S');
-        writeFileSync(blobPath, assets);
-        writeFileSync(assetPath, Toolchain.assetSource(blobPath));
-        inputs.push(assetPath);
+      if (assets.data().length > 0) {
+        inputs.push(this.assetInput(workDir, assets));
       }
-      const objects = this.runtimeObjects();
-      this.run([
-        ...this.flags(),
-        '-w',
+
+      this.link([
         ...inputs,
-        ...objects,
-        '-o',
-        this.options.output,
-        ...this.libraries()
-      ]);
+        ...this.runtimeObjects()
+      ], workDir, assets);
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
   }
 
-  private libraries(): string[] {
+  protected libraries(): string[] {
     if (process.platform === 'win32') {
       return ['-mwindows', '-lgdi32', '-luser32', '-lwinmm', '-lole32'];
     }

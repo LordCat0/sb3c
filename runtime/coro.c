@@ -3,7 +3,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#if defined(_WIN32)
+#if defined(__EMSCRIPTEN__)
+#define SB_CORO_WEB 1
+#include <emscripten/stack.h>
+#elif defined(_WIN32)
 #define SB_CORO_FIBER 1
 #include <windows.h>
 #elif defined(__aarch64__) || defined(__x86_64__)
@@ -17,13 +20,15 @@
 #include <unistd.h>
 #endif
 
-#if UINTPTR_MAX > 0xFFFFFFFFu
+#if defined(SB_CORO_WEB)
+size_t sb_coro_stack_size = (size_t)256 << 10;
+#elif UINTPTR_MAX > 0xFFFFFFFFu
 size_t sb_coro_stack_size = (size_t)32 << 20;
 #else
 size_t sb_coro_stack_size = (size_t)1 << 20;
 #endif
 
-#if !defined(SB_CORO_FIBER)
+#if !defined(SB_CORO_FIBER) && !defined(SB_CORO_WEB)
 
 static void **stack_pool;
 static size_t stack_pool_count;
@@ -122,7 +127,130 @@ static void stack_free(void *base) {
 
 #endif
 
-#if defined(SB_CORO_ASM)
+#if !defined(SB_CORO_WEB)
+
+void sb_coro_mark(const SbCoro *coro) {
+  if (coro->sp && coro->stack_hi) {
+    sb_gc_mark_range(coro->sp, coro->stack_hi);
+  }
+}
+
+void sb_coro_enter(SbCoro *main, SbCoro *coro) {
+  sb_coro_switch(main, coro);
+}
+
+void sb_coro_leave(SbCoro *coro, SbCoro *main) {
+  sb_coro_switch(coro, main);
+}
+
+#endif
+
+#if defined(SB_CORO_WEB)
+
+// these are not real imports, the asyncify pass swaps them for its own code
+#define ASYNCIFY(name) __attribute__((import_module("asyncify"), import_name(#name)))
+ASYNCIFY(start_unwind) void asyncify_start_unwind(void *bundle);
+ASYNCIFY(stop_unwind) void asyncify_stop_unwind(void);
+ASYNCIFY(start_rewind) void asyncify_start_rewind(void *bundle);
+ASYNCIFY(stop_rewind) void asyncify_stop_rewind(void);
+
+#define UNWIND_SIZE ((size_t)512 << 10)
+
+typedef struct WebCoro {
+  // asyncify expects these two up front, in this order
+  char *cursor;
+  char *limit;
+  char *unwind;
+  void (*entry)(void *);
+  void *arg;
+  bool parked;
+  struct WebCoro *next_free;
+} WebCoro;
+
+static WebCoro *free_coros;
+
+SB_INLINE void set_stack_pointer(void *to) {
+  __asm__ volatile(
+    ".globaltype __stack_pointer, i32\n"
+    "local.get %0\n"
+    "global.set __stack_pointer\n"
+    : : "r"(to) : "memory");
+}
+
+void sb_coro_main_init(SbCoro *coro) {
+  memset(coro, 0, sizeof(*coro));
+}
+
+void sb_coro_create(SbCoro *coro, void (*entry)(void *), void *arg) {
+  WebCoro *web = free_coros;
+  if (web) {
+    free_coros = web->next_free;
+  } else {
+    web = sb_aligned_alloc(16, 32 + UNWIND_SIZE + sb_coro_stack_size);
+    if (!web) {
+      fprintf(stderr, "sb3c: out of memory for script stacks\n");
+      abort();
+    }
+    web->unwind = (char *)web + 32;
+    web->limit = web->unwind + UNWIND_SIZE;
+  }
+  web->cursor = web->unwind;
+  web->entry = entry;
+  web->arg = arg;
+  web->parked = false;
+  coro->handle = web;
+  coro->stack_lo = web->limit;
+  coro->stack_hi = web->limit + sb_coro_stack_size;
+  coro->sp = coro->stack_hi;
+}
+
+void sb_coro_destroy(SbCoro *coro) {
+  WebCoro *web = coro->handle;
+  if (web) {
+    web->next_free = free_coros;
+    free_coros = web;
+    coro->handle = NULL;
+    coro->stack_lo = NULL;
+  }
+}
+
+#define SB_PINNED __attribute__((noinline, used))
+
+SB_PINNED void sb_coro_enter(SbCoro *main, SbCoro *coro) {
+  (void)main;
+  WebCoro *web = coro->handle;
+  void *home = (void *)emscripten_stack_get_current();
+  set_stack_pointer(coro->sp);
+  if (web->parked) {
+    asyncify_start_rewind(web);
+  }
+  web->entry(web->arg);
+  asyncify_stop_unwind();
+  set_stack_pointer(home);
+}
+
+SB_PINNED void sb_coro_leave(SbCoro *coro, SbCoro *main) {
+  (void)main;
+  WebCoro *web = coro->handle;
+  if (web->parked) {
+    asyncify_stop_rewind();
+    web->parked = false;
+    return;
+  }
+  web->parked = true;
+  coro->sp = (void *)emscripten_stack_get_current();
+  asyncify_start_unwind(web);
+}
+
+void sb_coro_mark(const SbCoro *coro) {
+  const WebCoro *web = coro->handle;
+  if (web) {
+    sb_gc_mark_range(coro->sp, coro->stack_hi);
+    sb_gc_mark_range(web->unwind, web->cursor);
+  }
+}
+
+#elif defined(SB_CORO_ASM)
 
 #define SB_STR2(x) #x
 #define SB_STR1(x) SB_STR2(x)

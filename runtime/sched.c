@@ -101,7 +101,57 @@ static void watchdog_tick(void) {
   }
 }
 
-#if defined(_WIN32)
+#if defined(SB_SOLO)
+static bool hop_wanted;
+
+#define HOP_TIME_MS 2.0
+
+#define MAX_LAP_MASK 4095u
+
+uint32_t sb_lap_mask = 63;
+uint32_t sb_lap_start;
+static uint32_t lap_mask = 63;
+static double last_peek;
+static double next_hop;
+
+void sb_peek_clock(void) {
+  double now = sb_clock_ms();
+  double gap = now - last_peek;
+  if (gap > 1.0) {
+    lap_mask >>= 1;
+  } else if (gap < 0.25 && lap_mask < MAX_LAP_MASK) {
+    lap_mask = (lap_mask << 1) | 1u;
+  }
+  sb_lap_mask = lap_mask;
+  last_peek = now;
+  if (wd_active) {
+    watchdog_tick();
+    if (now >= next_hop) {
+      next_hop = now + HOP_TIME_MS;
+      hop_wanted = true;
+      sb_yield_flags.part.sweep = 1;
+      sb_stuck = 1;
+    }
+  }
+}
+
+void sb_watchdog_start(void) {
+}
+
+void sb_watchdog_step_begin(double deadline_ms) {
+  wd_deadline = deadline_ms;
+  wd_active = 1;
+  last_peek = sb_clock_ms();
+  next_hop = last_peek + HOP_TIME_MS;
+  lap_mask = 63;
+  sb_lap_mask = lap_mask;
+}
+
+void sb_watchdog_step_end(void) {
+  wd_active = 0;
+}
+
+#elif defined(_WIN32)
 
 static HANDLE wd_event;
 
@@ -385,7 +435,7 @@ void sb_yield(void) {
     return;
   }
   sb_switch_count++;
-  sb_coro_switch(&thread->coro, &sb_rt.main_coro);
+  sb_coro_leave(&thread->coro, &sb_rt.main_coro);
 }
 
 void sb_yield_tick(void) {
@@ -395,14 +445,14 @@ void sb_yield_tick(void) {
   }
   thread->status = SB_STATUS_YIELD_TICK;
   sb_switch_count++;
-  sb_coro_switch(&thread->coro, &sb_rt.main_coro);
+  sb_coro_leave(&thread->coro, &sb_rt.main_coro);
 }
 
 SB_NORETURN void sb_thread_exit(void) {
   SbThread *thread = sb_rt.active;
   thread->status = SB_STATUS_DONE;
   sb_switch_count++;
-  sb_coro_switch(&thread->coro, &sb_rt.main_coro);
+  sb_coro_leave(&thread->coro, &sb_rt.main_coro);
   __builtin_unreachable();
 }
 
@@ -411,12 +461,36 @@ void sb_warp_begin_slow(void) {
   sb_warp_armed = 1;
 }
 
+#if defined(SB_SOLO)
+
+// set while a script is stopped in the middle of its turn
+static bool mid_turn;
+
+static bool sweep_between_turns(void) {
+  if (sb_gc_wanted) {
+    sb_gc_collect();
+  }
+  hop_wanted = false;
+  sb_yield_flags.part.sweep = 0;
+  bool again = mid_turn;
+  mid_turn = false;
+  return again;
+}
+
+#endif
+
 // a warp loop noticed the stuck flag, double check before giving up
 void sb_warp_stuck(void) {
   sb_stuck = 0;
   if (!sb_rt.active) {
     return;
   }
+#if defined(SB_SOLO)
+  if (sb_gc_wanted || hop_wanted) {
+    mid_turn = true;
+    sb_coro_leave(&sb_rt.active->coro, &sb_rt.main_coro);
+  }
+#endif
   if (!sb_warp_armed) {
     sb_warp_begin_slow();
     return;
@@ -455,7 +529,7 @@ void sb_promise_wait(int kind, double until, int64_t handle, bool warp) {
   thread->wait_until = until;
   thread->wait_handle = handle;
   sb_switch_count++;
-  sb_coro_switch(&thread->coro, &sb_rt.main_coro);
+  sb_coro_leave(&thread->coro, &sb_rt.main_coro);
   thread->wait_kind = SB_WAIT_NONE;
   if (warp) {
     sb_warp_begin_slow();
@@ -627,7 +701,7 @@ void sb_green_flag(void) {
   sb_start_hats(SB_HAT_FLAG, 0, NULL, NULL);
 }
 
-static void thread_main(void *arg) {
+static void sb_thread_main(void *arg) {
   SbThread *thread = arg;
   thread->script->fn(thread->target);
   sb_thread_exit();
@@ -635,7 +709,7 @@ static void thread_main(void *arg) {
 
 static void step_thread(SbThread *thread) {
   if (!thread->has_coro) {
-    sb_coro_create(&thread->coro, thread_main, thread);
+    sb_coro_create(&thread->coro, sb_thread_main, thread);
     thread->has_coro = true;
   }
   SbThreadList *threads = sb_rt.threads;
@@ -645,9 +719,17 @@ static void step_thread(SbThread *thread) {
   thread->idle = false;
 
   sb_yield_flags.part.multi = !(threads->len == 1 && threads->items[0] == thread);
+#if defined(SB_SOLO)
+  do {
+    sb_rt.in_thread = true;
+    sb_coro_enter(&sb_rt.main_coro, &thread->coro);
+    sb_rt.in_thread = false;
+  } while (sweep_between_turns());
+#else
   sb_rt.in_thread = true;
-  sb_coro_switch(&sb_rt.main_coro, &thread->coro);
+  sb_coro_enter(&sb_rt.main_coro, &thread->coro);
   sb_rt.in_thread = false;
+#endif
   sb_warp_armed = 0;
 }
 
@@ -724,6 +806,9 @@ static void step_threads(void) {
 }
 
 void sb_runtime_step(void) {
+#if defined(SB_SOLO)
+  sweep_between_turns();
+#endif
   resolve_promises();
   if (sb_project.has_edge_hats) {
     sb_start_hats(SB_HAT_TOUCHING, 0, NULL, NULL);
@@ -756,9 +841,7 @@ __attribute__((noinline)) void sb_runtime_mark_roots(void) {
       if (!thread->has_coro || (in_coro && thread == active)) {
         continue;
       }
-      if (thread->coro.sp && thread->coro.stack_hi) {
-        sb_gc_mark_range(thread->coro.sp, thread->coro.stack_hi);
-      }
+      sb_coro_mark(&thread->coro);
     }
   }
 

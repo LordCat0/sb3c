@@ -14,6 +14,11 @@
 #define SB_NORETURN __attribute__((noreturn))
 #define SB_UNUSED __attribute__((unused))
 
+// browsers are ONLY single threaded
+#if defined(__EMSCRIPTEN__) && !defined(SB_SOLO)
+#define SB_SOLO 1
+#endif
+
 // every scratch value is one double (except strings and booleans)
 typedef struct SbValue {
   double d;
@@ -266,6 +271,8 @@ SB_INLINE int64_t sb_d2i(double d) {
   int64_t out;
   __asm__("cvttsd2si %1, %0" : "=r"(out) : "x"(d));
   return out;
+#elif defined(__wasm_nontrapping_fptoint__)
+  return __builtin_wasm_trunc_saturate_s_i64_f64(d);
 #else
   if (d >= -9.2e18 && d <= 9.2e18) {
     return (int64_t)d;
@@ -623,6 +630,7 @@ extern SbTarget *sb_stage;
 #define SB_YIELD_MULTI 0x000000FFu
 #define SB_YIELD_REDRAW 0x0000FF00u
 #define SB_YIELD_DEADLINE 0x00FF0000u
+#define SB_YIELD_SWEEP 0xFF000000u
 
 typedef union SbYieldFlags {
   volatile uint32_t all;
@@ -630,7 +638,7 @@ typedef union SbYieldFlags {
     volatile uint8_t multi;
     volatile uint8_t redraw;
     volatile uint8_t deadline;
-    volatile uint8_t spare;
+    volatile uint8_t sweep;
   } part;
 } SbYieldFlags;
 
@@ -638,6 +646,27 @@ extern SbYieldFlags sb_yield_flags;
 // flips on when a warp script has been hogging the cpu for too long
 extern volatile uint8_t sb_stuck;
 extern uint32_t sb_switch_count;
+
+#if defined(SB_SOLO)
+extern uint32_t sb_lap_mask;
+extern uint32_t sb_lap_start;
+void sb_peek_clock(void);
+
+SB_INLINE uint32_t sb_first_lap(void) {
+  sb_lap_start += 61;
+  return sb_lap_start;
+}
+
+#define SB_LAPS(laps) uint32_t laps = sb_first_lap()
+#define SB_LIFTED __attribute__((noinline, used))
+#define sb_lap_due(laps) SB_UNLIKELY((++laps & sb_lap_mask) == 0)
+#define sb_loop_busy(laps) ((sb_lap_due(laps) ? sb_peek_clock() : (void)0), SB_UNLIKELY(sb_yield_flags.all))
+#define sb_warp_busy(laps) (sb_lap_due(laps) && (sb_peek_clock(), sb_stuck))
+#else
+#define SB_LAPS(laps)
+#define sb_loop_busy(laps) SB_UNLIKELY(sb_yield_flags.all)
+#define sb_warp_busy(laps) SB_UNLIKELY(sb_stuck)
+#endif
 
 void sb_yield(void);
 void sb_yield_tick(void);

@@ -5,6 +5,9 @@
 
 void *sb_gc_alloc(size_t size);
 void sb_gc_collect(void);
+#if defined(SB_SOLO)
+extern bool sb_gc_wanted;
+#endif
 void sb_gc_mark_range(const void *start, const void *end);
 void sb_gc_mark_value(SbValue value);
 void sb_runtime_mark_roots(void);
@@ -28,6 +31,9 @@ void sb_coro_main_init(SbCoro *coro);
 void sb_coro_create(SbCoro *coro, void (*entry)(void *), void *arg);
 void sb_coro_destroy(SbCoro *coro);
 void sb_coro_switch(SbCoro *from, SbCoro *to);
+void sb_coro_enter(SbCoro *main, SbCoro *coro);
+void sb_coro_leave(SbCoro *coro, SbCoro *main);
+void sb_coro_mark(const SbCoro *coro);
 
 enum {
   SB_STATUS_RUNNING,
@@ -201,6 +207,9 @@ void sb_render_skin_size(SbTarget *target, double *width, double *height);
 void sb_render_fence(SbTarget *target, double *x, double *y);
 void sb_render_keep_in_fence(SbTarget *target, double *x, double *y);
 bool sb_render_bounds(SbTarget *target, double *left, double *right, double *top, double *bottom);
+void sb_loop_begin(void);
+bool sb_loop_frame(void);
+double sb_loop_rest(void);
 void sb_audio_volume_changed(SbTarget *target);
 void sb_audio_init(void);
 void sb_audio_stop_target(SbTarget *target);

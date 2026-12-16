@@ -176,6 +176,9 @@ bool sb_window_open(int width, int height, const char *title);
 void sb_window_present(const SbImage *image);
 void sb_window_poll(void);
 void sb_window_close(void);
+#if defined(__EMSCRIPTEN__)
+void sb_web_boot(void);
+#endif
 
 void sb_input_text(uint32_t codepoint);
 void sb_input_pointer(double x, double y, int button_change);

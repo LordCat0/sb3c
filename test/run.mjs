@@ -1,6 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { cpus } from 'node:os';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs';
+import { cpus, homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,8 +15,10 @@ const compiler = join(root, 'dist', 'sb3c.js');
 const outDir = join(root, 'test', 'out');
 
 class FixtureRunner {
-  constructor(filter) {
-    this.filter = filter;
+  constructor(args) {
+    this.web = args.includes('--web');
+    this.filter = args.find((arg) => !arg.startsWith('--'));
+    this.binDir = join(outDir, this.web ? 'web' : 'bin');
     this.results = [];
   }
 
@@ -106,10 +114,11 @@ class FixtureRunner {
 
   async runFixture(fixture) {
     const name = basename(fixture, '.sb3');
-    const binary = join(outDir, 'bin', name);
+    const binary = join(this.binDir, name);
+    const output = this.web ? `${binary}.wasm` : binary;
     const compiled = await this.run(
       'node',
-      [compiler, fixture, '-o', binary, '--emit-c', `${binary}.c`],
+      [compiler, fixture, '-o', output, '--emit-c', `${binary}.c`],
       120000
     );
     if (compiled.code !== 0) {
@@ -118,9 +127,14 @@ class FixtureRunner {
         problem: `compile error: ${compiled.stderr.trim().split('\n').slice(0, 6).join('\n')}`
       };
     }
+    // nobody wants to share their username along with their game
+    if (readFileSync(output).includes(homedir())) {
+      return { name, problem: `${output} has your home folder in it` };
+    }
     const ran = await this.run(
-      binary,
+      this.web ? 'node' : binary,
       [
+        ...(this.web ? [`${binary}.js`] : []),
         '--headless',
         '--print-say',
         '--fast-forward',
@@ -144,7 +158,13 @@ class FixtureRunner {
   }
 
   async main() {
-    mkdirSync(join(outDir, 'bin'), { recursive: true });
+    mkdirSync(this.binDir, { recursive: true });
+    if (this.web) {
+      // node would mistake the scripts for modules otherwise
+      writeFileSync(join(this.binDir, 'package.json'), '{"type":"commonjs"}\n');
+      // the workers already keep every core busy
+      process.env.BINARYEN_CORES ??= '1';
+    }
     const fixtures = this.collect();
     if (fixtures.length === 0) {
       console.error('no fixtures found, the README explains how to fetch them');
@@ -178,4 +198,4 @@ class FixtureRunner {
   }
 }
 
-process.exitCode = await new FixtureRunner(process.argv[2]).main();
+process.exitCode = await new FixtureRunner(process.argv.slice(2)).main();

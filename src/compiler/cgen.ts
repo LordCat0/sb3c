@@ -13,6 +13,7 @@ export interface CodegenOptions {
   listLimit: number;
   title: string;
   username: string;
+  web: boolean;
 }
 
 // what the asset packer found out about a costume or sound
@@ -112,21 +113,29 @@ export class CodeGenerator {
           if (variant.used) {
             prototypes.push(`${FunctionEmitter.procSignature(variant)};`);
             functions.push(
-              new FunctionEmitter(sprite, this.pool).emitProcedure(variant)
+              new FunctionEmitter(
+                sprite,
+                this.pool,
+                this.options.web
+              ).emitProcedure(variant)
             );
           }
         }
       }
       for (const script of sprite.scripts) {
         functions.push(
-          new FunctionEmitter(sprite, this.pool).emitScript(
+          new FunctionEmitter(sprite, this.pool, this.options.web).emitScript(
             CodeGenerator.scriptName(script),
             script.body
           )
         );
         if (script.predicate) {
           functions.push(
-            new FunctionEmitter(sprite, this.pool).emitPredicate(
+            new FunctionEmitter(
+              sprite,
+              this.pool,
+              this.options.web
+            ).emitPredicate(
               CodeGenerator.predicateName(script),
               script.predicate
             )

@@ -1,0 +1,32 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #000;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+#stage {
+  width: min(100vw, calc(100vh * var(--ratio, 1.3333)));
+  aspect-ratio: var(--ratio, 1.3333);
+  image-rendering: pixelated;
+}
+
+#status {
+  position: fixed;
+  max-width: 30rem;
+  margin: 1rem;
+  color: #fff;
+  font: 1rem/1.5 system-ui, sans-serif;
+  text-align: center;
+}
+
+#status[hidden] {
+  display: none;
+}

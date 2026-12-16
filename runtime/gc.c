@@ -68,6 +68,9 @@ static size_t gc_large_threshold = GC_LARGE_BUDGET;
 static size_t gc_live_bytes;
 
 void *sb_stack_bottom;
+#if defined(SB_SOLO)
+bool sb_gc_wanted;
+#endif
 
 static void gc_table_insert(uintptr_t base) {
   size_t mask = gc_chunk_table_cap - 1;
@@ -229,6 +232,13 @@ static void gc_mark_address(uintptr_t addr) {
   }
 }
 
+// wasm pointers are half the size, so its stacks get read in smaller bites
+#if defined(__EMSCRIPTEN__)
+typedef uint32_t GcWord;
+#else
+typedef uint64_t GcWord;
+#endif
+
 SB_INLINE void gc_mark_word(uint64_t word) {
   if ((word >> 48) == 0xFFFE) {
     word &= SB_PTR_MASK;
@@ -239,10 +249,11 @@ SB_INLINE void gc_mark_word(uint64_t word) {
 }
 
 void sb_gc_mark_range(const void *start, const void *end) {
-  uintptr_t lo = ((uintptr_t)start + 7u) & ~(uintptr_t)7u;
-  uintptr_t hi = (uintptr_t)end & ~(uintptr_t)7u;
-  for (uintptr_t p = lo; p < hi; p += 8) {
-    uint64_t word;
+  uintptr_t step = sizeof(GcWord);
+  uintptr_t lo = ((uintptr_t)start + step - 1) & ~(step - 1);
+  uintptr_t hi = (uintptr_t)end & ~(step - 1);
+  for (uintptr_t p = lo; p < hi; p += step) {
+    GcWord word;
     memcpy(&word, (const void *)p, sizeof(word));
     gc_mark_word(word);
   }
@@ -313,8 +324,10 @@ static void gc_sweep(void) {
 }
 
 __attribute__((noinline)) void sb_gc_collect(void) {
+#if !defined(__EMSCRIPTEN__)
   // push every callee saved register into this frame so the scan can see them
   __builtin_unwind_init();
+#endif
 
   qsort(gc_large, gc_large_count, sizeof(GcLarge *), gc_large_compare);
   gc_clear_marks();
@@ -325,6 +338,9 @@ __attribute__((noinline)) void sb_gc_collect(void) {
   sb_runtime_mark_roots();
   gc_sweep();
 
+#if defined(SB_SOLO)
+  sb_gc_wanted = false;
+#endif
   gc_bytes_since = 0;
   gc_threshold = gc_live_bytes;
   if (gc_threshold < (2u << 20)) {
@@ -334,11 +350,22 @@ __attribute__((noinline)) void sb_gc_collect(void) {
   gc_large_threshold = gc_live_bytes > GC_LARGE_BUDGET ? gc_live_bytes : GC_LARGE_BUDGET;
 }
 
+static void gc_due(void) {
+#if defined(SB_SOLO)
+  sb_gc_wanted = true;
+  sb_yield_flags.part.sweep = 1;
+  sb_stuck = 1;
+  sb_lap_mask = 0;
+#else
+  sb_gc_collect();
+#endif
+}
+
 void *sb_gc_alloc(size_t size) {
   if (size > GC_LARGE_LIMIT) {
     gc_large_since += size;
     if (SB_UNLIKELY(gc_large_since > gc_large_threshold)) {
-      sb_gc_collect();
+      gc_due();
     }
     GcLarge *large = malloc(sizeof(GcLarge) + size);
     large->size = size;
@@ -353,7 +380,7 @@ void *sb_gc_alloc(size_t size) {
   }
   gc_bytes_since += size;
   if (SB_UNLIKELY(gc_bytes_since > gc_threshold)) {
-    sb_gc_collect();
+    gc_due();
   }
   if (SB_UNLIKELY(!gc_class_of[1])) {
     // first call, work out which class each size rounds up to
