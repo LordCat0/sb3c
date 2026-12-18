@@ -3,6 +3,7 @@ import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import type { Progress } from '../progress';
+import { WATERMARK } from '../watermark';
 import {
   Toolchain,
   ToolchainError,
@@ -171,7 +172,12 @@ export class WebToolchain extends Toolchain {
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;');
-    const parts: Record<string, string> = { title, style, script };
+    const parts: Record<string, string> = {
+      title,
+      watermark: WATERMARK,
+      style,
+      script
+    };
     return this.webFile('page.html').replace(
       /\{\{(\w+)\}\}/g,
       (_, name) => parts[name]

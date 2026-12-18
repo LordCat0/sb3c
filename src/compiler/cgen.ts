@@ -1,5 +1,6 @@
 import { FunctionEmitter, type ConstantPool } from './emit';
 import type { Program, Script, Sprite } from './ir';
+import { WATERMARK } from '../watermark';
 
 export interface CodegenOptions {
   framerate: number;
@@ -149,7 +150,6 @@ export class CodeGenerator {
     tables.push(this.projectTables());
 
     return [
-      '// made by sb3c, edits here will be flattened by the next compile',
       '#include "sb.h"',
       '',
       storage.join('\n'),
@@ -160,6 +160,8 @@ export class CodeGenerator {
       '',
       functions.join('\n'),
       tables.join('\n'),
+      `__attribute__((used)) const char sb_watermark[] = ${JSON.stringify(WATERMARK)};`,
+      '',
       'int main(int argc, char **argv) {',
       '  return sb_main(argc, argv);',
       '}',
