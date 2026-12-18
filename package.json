@@ -19,11 +19,13 @@
     "format": "prettier --write \"**/*.{ts,mjs,cjs}\""
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
+    "chalk": "^6.0.1",
     "fflate": "^0.8.4",
+    "ora": "^10.0.0",
     "scratch-render-fonts": "^1.0.262"
   },
   "devDependencies": {

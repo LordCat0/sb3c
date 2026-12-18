@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { strToU8, zipSync, type Zippable } from 'fflate';
+import type { Progress } from '../progress';
 import {
   Toolchain,
   ToolchainError,
@@ -16,8 +17,13 @@ export class WebToolchain extends Toolchain {
   private readonly format: WebFormat;
   private readonly title: string;
 
-  constructor(options: BuildOptions, format: WebFormat, title: string) {
-    super(options);
+  constructor(
+    options: BuildOptions,
+    progress: Progress,
+    format: WebFormat,
+    title: string
+  ) {
+    super(options, progress);
     this.format = format;
     this.title = title;
   }
@@ -102,11 +108,11 @@ export class WebToolchain extends Toolchain {
     return path;
   }
 
-  protected override link(
+  protected override async link(
     inputs: string[],
     workDir: string,
     assets: AssetBundle
-  ): void {
+  ): Promise<void> {
     const name =
       this.format === 'wasm'
         ? basename(this.options.output, extname(this.options.output))
@@ -119,7 +125,7 @@ export class WebToolchain extends Toolchain {
       scripts.unshift(list);
     }
 
-    this.run([
+    await this.run([
       ...this.flags(),
       '-w',
       ...inputs,

@@ -5,6 +5,8 @@ import { SvgRasterizer } from './assets/svg';
 import { Analyzer } from './compiler/analyze';
 import { CodeGenerator, type CodegenOptions } from './compiler/cgen';
 import { IrGenerator } from './compiler/irgen';
+import { Logger } from './logger';
+import { Progress } from './progress';
 import { ProjectLoader } from './sb3/load';
 import { Toolchain, type BuildOptions } from './toolchain/toolchain';
 import { WebToolchain } from './toolchain/web';
@@ -40,6 +42,7 @@ options:
 class Cli {
   private input: string | null = null;
   private emitC: string | null = null;
+  private readonly progress = new Progress();
   private readonly build: BuildOptions = {
     compiler: null,
     optimization: 'O2',
@@ -116,12 +119,21 @@ class Cli {
     return this.input !== null;
   }
 
-  run(args: string[]): number {
+  async run(args: string[]): Promise<number> {
     if (!this.parse(args)) {
       process.stdout.write(HELP);
       return args.length === 0 ? 1 : 0;
     }
-    const input = this.input as string;
+    try {
+      await this.compile(this.input as string);
+    } finally {
+      this.progress.stop();
+    }
+    this.progress.finish(this.build.output);
+    return 0;
+  }
+
+  private async compile(input: string): Promise<void> {
     const name = basename(input, extname(input));
     if (!this.build.output) {
       this.build.output = process.platform === 'win32' ? `${name}.exe` : name;
@@ -133,22 +145,32 @@ class Cli {
     const format = WebToolchain.formatOf(this.build.output);
     this.codegen.web = format !== null;
 
+    this.progress.begin('load', 'opening project');
     const loaded = ProjectLoader.load(input);
+    this.progress.begin('analyze', 'reading blocks');
     const program = new IrGenerator(loaded.project).generate();
     new Analyzer(program).run();
     for (const warning of program.warnings) {
-      console.error(`warning: ${warning}`);
+      Logger.warning(warning);
     }
+    this.progress.begin('assets', 'packing costumes and sounds');
     const assets = new AssetPacker(program, loaded.files);
-    assets.pack();
+    assets.pack((done, total) => {
+      this.progress.advance(
+        done,
+        total,
+        `packing costumes and sounds (${done}/${total})`
+      );
+    });
     // speech bubbles and monitors need a font to write with
     const fontPath = SvgRasterizer.fontPath('NotoSans-Medium.ttf');
     const fontAsset = fontPath
       ? assets.extra('NotoSans-Medium.ttf', readFileSync(fontPath))
       : -1;
     for (const warning of assets.warnings) {
-      console.error(`warning: ${warning}`);
+      Logger.warning(warning);
     }
+    this.progress.begin('generate', 'writing C code');
     const source = new CodeGenerator(
       program,
       this.codegen,
@@ -159,18 +181,15 @@ class Cli {
       writeFileSync(this.emitC, source);
     }
     const toolchain = format
-      ? new WebToolchain(this.build, format, this.codegen.title)
-      : new Toolchain(this.build);
-    toolchain.build(source, assets);
-    return 0;
+      ? new WebToolchain(this.build, this.progress, format, this.codegen.title)
+      : new Toolchain(this.build, this.progress);
+    await toolchain.build(source, assets);
   }
 }
 
 try {
-  process.exitCode = new Cli().run(process.argv.slice(2));
+  process.exitCode = await new Cli().run(process.argv.slice(2));
 } catch (error) {
-  console.error(
-    `sb3c: ${error instanceof Error ? error.message : String(error)}`
-  );
+  Logger.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 }

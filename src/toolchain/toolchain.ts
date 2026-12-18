@@ -1,5 +1,6 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +15,8 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Logger } from '../logger';
+import type { Progress } from '../progress';
 
 export interface BuildOptions {
   compiler: string | null;
@@ -40,12 +43,14 @@ export class ToolchainError extends Error {}
 
 export class Toolchain {
   protected readonly options: BuildOptions;
+  protected readonly progress: Progress;
   protected readonly compilerName: string = 'C';
   protected readonly compiler: string;
   protected readonly runtimeDir: string;
 
-  constructor(options: BuildOptions) {
+  constructor(options: BuildOptions, progress: Progress) {
     this.options = options;
+    this.progress = progress;
     this.compiler = this.findCompiler();
     this.runtimeDir = Toolchain.findRuntime();
   }
@@ -130,26 +135,36 @@ export class Toolchain {
     return flags;
   }
 
-  protected run(args: string[]): void {
+  protected async run(args: string[]): Promise<void> {
     if (this.options.verbose) {
-      console.error(`${this.compiler} ${args.join(' ')}`);
+      Logger.command(`${this.compiler} ${args.join(' ')}`);
     }
     const shell = Toolchain.needsShell(this.compiler);
-    const result = spawnSync(
+    const child = spawn(
       shell ? `"${this.compiler}"` : this.compiler,
       shell ? args.map((arg) => `"${arg}"`) : args,
-      { encoding: 'utf8', shell }
+      { shell, stdio: ['ignore', 'pipe', 'pipe'] }
     );
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk;
+    });
 
-    if (result.status !== 0) {
+    const [status, signal] = await once(child, 'close');
+    if (status !== 0) {
+      const reason = stderr || stdout || `stopped by ${signal ?? status}`;
       throw new ToolchainError(
-        `the ${this.compilerName} compiler failed:\n${result.stderr || result.stdout}`
+        `the ${this.compilerName} compiler failed:\n${reason}`
       );
     }
   }
 
   // runtime objects only get rebuilt when the sources or flags change
-  private runtimeObjects(): string[] {
+  private async runtimeObjects(): Promise<string[]> {
     const sources = readdirSync(this.runtimeDir)
       .filter((name) => name.endsWith('.c'))
       .sort();
@@ -181,14 +196,19 @@ export class Toolchain {
     utimesSync(cacheDir, now, now);
 
     const objects: string[] = [];
-    for (const name of sources) {
+    for (const [index, name] of sources.entries()) {
       const object = join(cacheDir, name.replace(/\.c$/, '.o'));
       objects.push(object);
       if (existsSync(object)) {
         continue;
       }
+      this.progress.advance(
+        index,
+        sources.length,
+        `building runtime, only needed once (${index + 1}/${sources.length})`
+      );
       const partial = `${object}.${process.pid}.tmp`;
-      this.run([
+      await this.run([
         ...this.flags(),
         '-c',
         join(this.runtimeDir, name),
@@ -257,12 +277,12 @@ export class Toolchain {
     return assetPath;
   }
 
-  protected link(
+  protected async link(
     inputs: string[],
     _workDir: string,
     _assets: AssetBundle
-  ): void {
-    this.run([
+  ): Promise<void> {
+    await this.run([
       ...this.flags(),
       '-w',
       ...inputs,
@@ -272,7 +292,7 @@ export class Toolchain {
     ]);
   }
 
-  build(source: string, assets: AssetBundle): void {
+  async build(source: string, assets: AssetBundle): Promise<void> {
     const workDir = join(tmpdir(), `sb3c-${process.pid}-${Date.now()}`);
     mkdirSync(workDir, { recursive: true });
     try {
@@ -283,10 +303,10 @@ export class Toolchain {
         inputs.push(this.assetInput(workDir, assets));
       }
 
-      this.link([
-        ...inputs,
-        ...this.runtimeObjects()
-      ], workDir, assets);
+      this.progress.begin('runtime', 'checking runtime');
+      const objects = await this.runtimeObjects();
+      this.progress.begin('compile', 'compiling project');
+      await this.link([...inputs, ...objects], workDir, assets);
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }

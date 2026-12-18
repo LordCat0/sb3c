@@ -39,7 +39,12 @@ export class AssetPacker implements AssetTable, AssetBundle {
     this.sources = files;
   }
 
-  pack(): void {
+  pack(onProgress: (done: number, total: number) => void): void {
+    const total = this.program.sprites.reduce(
+      (sum, sprite) => sum + sprite.costumes.length + sprite.sounds.length,
+      0
+    );
+    let done = 0;
     for (const sprite of this.program.sprites) {
       sprite.costumes.forEach((costume, index) => {
         const key = `${costume.md5ext}:${costume.bitmapResolution}`;
@@ -62,6 +67,7 @@ export class AssetPacker implements AssetTable, AssetBundle {
           centered.centerY = costume.rotationCenterY / slot.resolution;
         }
         this.costumes.set(`${sprite.index}:${index}`, centered);
+        onProgress(++done, total);
       });
       sprite.sounds.forEach((sound, index) => {
         const key = `sound:${sound.md5ext}`;
@@ -83,6 +89,7 @@ export class AssetPacker implements AssetTable, AssetBundle {
           this.cache.set(key, slot);
         }
         this.sounds.set(`${sprite.index}:${index}`, slot);
+        onProgress(++done, total);
       });
     }
   }
