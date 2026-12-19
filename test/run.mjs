@@ -118,7 +118,7 @@ class FixtureRunner {
     const output = this.web ? `${binary}.wasm` : binary;
     const compiled = await this.run(
       'node',
-      [compiler, fixture, '-o', output, '--emit-c', `${binary}.c`],
+      [compiler, fixture, '-o', output, `--emit-c=${binary}.c`],
       120000
     );
     if (compiled.code !== 0) {

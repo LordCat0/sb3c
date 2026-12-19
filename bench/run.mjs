@@ -42,8 +42,7 @@ class Sb3cEngine extends Engine {
         project,
         '-o',
         binary,
-        '--emit-c',
-        `${binary}.c`
+        `--emit-c=${binary}.c`
       ],
       { encoding: 'utf8' }
     );
