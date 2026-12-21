@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Formatting
+        run: npm run format:check
+
+      # pinned so the snapshots don't shift when turbowarp adds fixtures
+      - name: Fetch fixtures
+        run: |
+          git init bench/vendor/tw-vm
+          cd bench/vendor/tw-vm
+          git remote add origin https://github.com/TurboWarp/scratch-vm
+          git fetch --depth 1 origin 91388d6e5c0279fa69e887c2aa6a1fa25f448169
+          git checkout FETCH_HEAD
+
+      - name: Test
+        run: npm test

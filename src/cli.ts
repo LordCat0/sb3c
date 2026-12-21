@@ -21,6 +21,7 @@ options:
                           .html         one web page with everything inside
                           .zip          a web page with its assets in a folder (recommended)
                           .wasm         a wasm file and the script that runs it
+                          .c            just the generated C, nothing gets compiled
                         the last three need Emscripten
   -O, --optimize=<level>
                         optimization level: 0, 1, 2, 3, s or g (default 2)
@@ -153,6 +154,10 @@ class Cli {
     ).generate();
     if (emitC) {
       writeFileSync(emitC, source);
+    }
+    if (extname(build.output) === '.c') {
+      writeFileSync(build.output, source);
+      return;
     }
     const format = WebToolchain.formatOf(build.output);
     const toolchain = format

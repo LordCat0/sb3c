@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/build.mjs && node test/run.mjs",
     "bench": "node bench/run.mjs",
-    "format": "prettier --write \"**/*.{ts,mjs,cjs}\""
+    "format": "prettier --write \"**/*.{ts,mjs,cjs}\"",
+    "format:check": "prettier --check \"**/*.{ts,mjs,cjs}\""
   },
   "engines": {
     "node": ">=22"

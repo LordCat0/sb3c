@@ -95,7 +95,6 @@ export class AssetPacker implements AssetTable, AssetBundle {
   }
 
   private add(name: string, data: Uint8Array): number {
-
     let safeName = name.replace(/[^\w.-]/g, '_').replace(/^\.+/, '_');
     let file = this.named.get(safeName);
     while (file && Buffer.compare(file.data, data) !== 0) {

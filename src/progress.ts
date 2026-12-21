@@ -35,8 +35,7 @@ export class Progress {
   private static bar(percent: number): string {
     const filled = Math.round((percent / 100) * BAR_WIDTH);
     return (
-      chalk.cyan('█'.repeat(filled)) +
-      chalk.dim('░'.repeat(BAR_WIDTH - filled))
+      chalk.cyan('█'.repeat(filled)) + chalk.dim('░'.repeat(BAR_WIDTH - filled))
     );
   }
 

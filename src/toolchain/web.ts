@@ -71,11 +71,7 @@ export class WebToolchain extends Toolchain {
   }
 
   protected override flags(): string[] {
-    return [
-      ...super.flags(),
-      '-msimd128',
-      '-mnontrapping-fptoint'
-    ];
+    return [...super.flags(), '-msimd128', '-mnontrapping-fptoint'];
   }
 
   protected override libraries(): string[] {
