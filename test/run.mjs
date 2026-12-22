@@ -58,6 +58,13 @@ class SnapshotRunner {
     });
   }
 
+  maskWatermark(source) {
+    return source.replace(
+      /(sb_watermark\[\] = "made with )[^"]+"/,
+      '$1sb3c <version>"'
+    );
+  }
+
   // point at the first line that changed so nobody has to diff by hand
   describeDiff(expected, actual) {
     const want = expected.split('\n');
@@ -86,7 +93,7 @@ class SnapshotRunner {
         problem: `compile error: ${compiled.stderr.trim().split('\n').slice(0, 6).join('\n')}`
       };
     }
-    const source = readFileSync(output, 'utf8');
+    const source = this.maskWatermark(readFileSync(output, 'utf8'));
     // nobody wants to share their username along with their game
     if (source.includes(homedir())) {
       return { name, problem: `${output} has your home folder in it` };

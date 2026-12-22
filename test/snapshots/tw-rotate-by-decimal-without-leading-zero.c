@@ -156,7 +156,7 @@ const SbProjectInfo sb_project = {
   .username = (&sb_str_empty)
 };
 
-__attribute__((used)) const char sb_watermark[] = "made with sb3c 0.1.0";
+__attribute__((used)) const char sb_watermark[] = "made with sb3c <version>";
 
 int main(int argc, char **argv) {
   return sb_main(argc, argv);
