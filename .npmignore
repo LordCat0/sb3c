@@ -1,0 +1,23 @@
+# dev stuff
+src/
+test/
+bench/
+scripts/
+.github/
+node_modules/
+
+# config files
+.prettierrc.json
+.prettierignore
+tsconfig.json
+AGENTS.md
+CLAUDE.md
+
+# build junk
+*.o
+*.log
+*.tgz
+*.tsbuildinfo
+.env
+.env.*
+.DS_Store
