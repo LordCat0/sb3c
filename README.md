@@ -49,6 +49,10 @@ Q: Does it support custom extensions?
 <br />
 A: Not *yet*, but there are plans to support it in the near future.
 <hr />
+Q: Which mods does it support?
+<br />
+A: As of right now, sb3c only supports projects that work in Scratch.
+<hr />
 Q: Which devices can compiled projects run on?
 <br />
 A: Whichever operating system you compiled it on, meaning a project compiled on Linux can only run on Linux.
