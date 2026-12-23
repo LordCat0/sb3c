@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { lookupTable } from '../lookup';
 
 export interface RenderedSvg {
   png: Uint8Array;
@@ -26,7 +27,7 @@ interface ResvgModule {
 }
 
 // the names scratch uses for fonts and the real families inside the font files
-const FONT_FAMILIES: Record<string, string> = {
+const FONT_FAMILIES = lookupTable<string>({
   'Sans Serif': 'Noto Sans',
   Serif: 'Source Serif Pro',
   Handwriting: 'Handlee',
@@ -38,7 +39,7 @@ const FONT_FAMILIES: Record<string, string> = {
   Donegal: 'Source Serif Pro',
   Gloria: 'Handlee',
   Mystery: 'Griffy'
-};
+});
 
 const FONT_FILES = [
   'NotoSans-Medium.ttf',

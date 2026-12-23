@@ -1,0 +1,548 @@
+{
+  "targets": [
+    {
+      "isStage": true,
+      "name": "Stage",
+      "variables": {
+        "stage-0": [
+          "constructor",
+          "stage constructor"
+        ],
+        "stage-1": [
+          "toString",
+          "stage toString"
+        ],
+        "stage-2": [
+          "__proto__",
+          "stage __proto__"
+        ]
+      },
+      "lists": {
+        "out": [
+          "output",
+          []
+        ]
+      },
+      "broadcasts": {},
+      "currentCostume": 0,
+      "costumes": [],
+      "sounds": [],
+      "blocks": {}
+    },
+    {
+      "isStage": false,
+      "name": "Sprite1",
+      "variables": {
+        "pick": [
+          "pick",
+          "_stage_"
+        ]
+      },
+      "lists": {},
+      "broadcasts": {},
+      "currentCostume": 0,
+      "costumes": [],
+      "sounds": [],
+      "blocks": {
+        "hat": {
+          "opcode": "event_whenflagclicked",
+          "next": "b0",
+          "parent": null,
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": true
+        },
+        "b0": {
+          "opcode": "data_addtolist",
+          "next": "b1",
+          "parent": null,
+          "inputs": {
+            "ITEM": [
+              3,
+              "fixed0",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "LIST": [
+              "output",
+              "out"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "fixed0": {
+          "opcode": "sensing_of",
+          "next": null,
+          "parent": null,
+          "inputs": {
+            "OBJECT": [
+              1,
+              "menu0"
+            ]
+          },
+          "fields": {
+            "PROPERTY": [
+              "constructor",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "menu0": {
+          "opcode": "sensing_of_object_menu",
+          "next": null,
+          "parent": null,
+          "inputs": {},
+          "fields": {
+            "OBJECT": [
+              "_stage_",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "b1": {
+          "opcode": "data_addtolist",
+          "next": "b2",
+          "parent": null,
+          "inputs": {
+            "ITEM": [
+              3,
+              "live0",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "LIST": [
+              "output",
+              "out"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "live0": {
+          "opcode": "sensing_of",
+          "next": null,
+          "parent": null,
+          "inputs": {
+            "OBJECT": [
+              3,
+              [
+                12,
+                "pick",
+                "pick"
+              ],
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "PROPERTY": [
+              "constructor",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b2": {
+          "opcode": "data_addtolist",
+          "next": "b3",
+          "parent": null,
+          "inputs": {
+            "ITEM": [
+              3,
+              "fixed1",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "LIST": [
+              "output",
+              "out"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "fixed1": {
+          "opcode": "sensing_of",
+          "next": null,
+          "parent": null,
+          "inputs": {
+            "OBJECT": [
+              1,
+              "menu1"
+            ]
+          },
+          "fields": {
+            "PROPERTY": [
+              "toString",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "menu1": {
+          "opcode": "sensing_of_object_menu",
+          "next": null,
+          "parent": null,
+          "inputs": {},
+          "fields": {
+            "OBJECT": [
+              "_stage_",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "b3": {
+          "opcode": "data_addtolist",
+          "next": "b4",
+          "parent": null,
+          "inputs": {
+            "ITEM": [
+              3,
+              "live1",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "LIST": [
+              "output",
+              "out"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "live1": {
+          "opcode": "sensing_of",
+          "next": null,
+          "parent": null,
+          "inputs": {
+            "OBJECT": [
+              3,
+              [
+                12,
+                "pick",
+                "pick"
+              ],
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "PROPERTY": [
+              "toString",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b4": {
+          "opcode": "data_addtolist",
+          "next": "b5",
+          "parent": null,
+          "inputs": {
+            "ITEM": [
+              3,
+              "fixed2",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "LIST": [
+              "output",
+              "out"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "fixed2": {
+          "opcode": "sensing_of",
+          "next": null,
+          "parent": null,
+          "inputs": {
+            "OBJECT": [
+              1,
+              "menu2"
+            ]
+          },
+          "fields": {
+            "PROPERTY": [
+              "__proto__",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "menu2": {
+          "opcode": "sensing_of_object_menu",
+          "next": null,
+          "parent": null,
+          "inputs": {},
+          "fields": {
+            "OBJECT": [
+              "_stage_",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "b5": {
+          "opcode": "data_addtolist",
+          "next": "b6",
+          "parent": null,
+          "inputs": {
+            "ITEM": [
+              3,
+              "live2",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "LIST": [
+              "output",
+              "out"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "live2": {
+          "opcode": "sensing_of",
+          "next": null,
+          "parent": null,
+          "inputs": {
+            "OBJECT": [
+              3,
+              [
+                12,
+                "pick",
+                "pick"
+              ],
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "PROPERTY": [
+              "__proto__",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b6": {
+          "opcode": "constructor",
+          "next": "b7",
+          "parent": null,
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b7": {
+          "opcode": "data_addtolist",
+          "next": "b8",
+          "parent": null,
+          "inputs": {
+            "ITEM": [
+              3,
+              "odd",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "LIST": [
+              "output",
+              "out"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "odd": {
+          "opcode": "constructor",
+          "next": null,
+          "parent": null,
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b8": {
+          "opcode": "data_addtolist",
+          "next": "b9",
+          "parent": null,
+          "inputs": {
+            "ITEM": [
+              3,
+              "current",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "LIST": [
+              "output",
+              "out"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "current": {
+          "opcode": "sensing_current",
+          "next": null,
+          "parent": null,
+          "inputs": {},
+          "fields": {
+            "CURRENTMENU": [
+              "constructor",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b9": {
+          "opcode": "looks_seteffectto",
+          "next": "b10",
+          "parent": null,
+          "inputs": {
+            "VALUE": [
+              1,
+              [
+                4,
+                "5"
+              ]
+            ]
+          },
+          "fields": {
+            "EFFECT": [
+              "constructor",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b10": {
+          "opcode": "motion_setrotationstyle",
+          "next": "b11",
+          "parent": null,
+          "inputs": {},
+          "fields": {
+            "STYLE": [
+              "constructor",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b11": {
+          "opcode": "event_broadcast",
+          "next": null,
+          "parent": null,
+          "inputs": {
+            "BROADCAST_INPUT": [
+              1,
+              [
+                11,
+                "constructor",
+                "constructor"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "oddHat": {
+          "opcode": "constructor",
+          "next": null,
+          "parent": null,
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": true
+        },
+        "key": {
+          "opcode": "event_whenkeypressed",
+          "next": null,
+          "parent": null,
+          "inputs": {},
+          "fields": {
+            "KEY_OPTION": [
+              "constructor",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": true
+        }
+      },
+      "rotationStyle": "constructor"
+    }
+  ],
+  "monitors": [
+    {
+      "id": "stage-0",
+      "mode": "constructor",
+      "opcode": "data_variable",
+      "params": {
+        "VARIABLE": "constructor"
+      },
+      "spriteName": null,
+      "value": "",
+      "x": 5,
+      "y": 5,
+      "visible": true
+    }
+  ]
+}

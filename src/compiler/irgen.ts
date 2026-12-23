@@ -1,3 +1,4 @@
+import { lookupTable } from '../lookup';
 import type { Sb3Block, Sb3Input, Sb3Project, Sb3Target } from '../sb3/types';
 import { BlockTable } from './blocks';
 import {
@@ -24,7 +25,7 @@ interface HatSpec {
   edge: boolean;
 }
 
-const HATS: Record<string, HatSpec> = {
+const HATS = lookupTable<HatSpec>({
   event_whenflagclicked: { hat: 'flag', restart: true, edge: false },
   event_whenkeypressed: { hat: 'key', restart: false, edge: false },
   event_whenthisspriteclicked: { hat: 'clicked', restart: true, edge: false },
@@ -34,9 +35,9 @@ const HATS: Record<string, HatSpec> = {
   event_whenbroadcastreceived: { hat: 'broadcast', restart: true, edge: false },
   control_start_as_clone: { hat: 'clone', restart: false, edge: false },
   event_whentouchingobject: { hat: 'touching', restart: false, edge: true }
-};
+});
 
-const KEY_CODES: Record<string, number> = {
+const KEY_CODES = lookupTable<number>({
   any: 0,
   space: 1,
   'left arrow': 2,
@@ -44,21 +45,21 @@ const KEY_CODES: Record<string, number> = {
   'right arrow': 4,
   'down arrow': 5,
   enter: 6
-};
+});
 
-const BINARY_OPS: Record<string, BinaryOp> = {
+const BINARY_OPS = lookupTable<BinaryOp>({
   operator_add: 'add',
   operator_subtract: 'sub',
   operator_multiply: 'mul',
   operator_divide: 'div',
   operator_mod: 'mod'
-};
+});
 
-const COMPARE_OPS: Record<string, CompareOp> = {
+const COMPARE_OPS = lookupTable<CompareOp>({
   operator_lt: 'lt',
   operator_gt: 'gt',
   operator_equals: 'eq'
-};
+});
 
 const MATH_FUNCTIONS = new Set([
   'abs',
@@ -1334,7 +1335,7 @@ export class IrGenerator {
 
     // scratch finds the message by id first and by name second
     const stage = this.json.targets[this.program.stage.index];
-    const broadcasts = stage.broadcasts ?? {};
+    const broadcasts = lookupTable(stage.broadcasts ?? {});
     let resolved: string | undefined = id !== null ? broadcasts[id] : undefined;
     if (resolved === undefined) {
       const lower = name.toLowerCase();
@@ -1353,12 +1354,12 @@ export class IrGenerator {
   }
 
   private collectMonitors(): void {
-    const modes: Record<string, number> = {
+    const modes = lookupTable<number>({
       default: 0,
       large: 1,
       slider: 2,
       list: 3
-    };
+    });
     for (const monitor of this.json.monitors ?? []) {
       const owner = monitor.spriteName
         ? this.program.sprites.find(
