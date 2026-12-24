@@ -1,6 +1,6 @@
 {
   "name": "@lordcat/sb3c",
-  "version": "0.1.0-prealpha.0",
+  "version": "1.0.0",
   "description": "Compiles Scratch projects into fast standalone executables",
   "license": "GPL-3.0",
   "type": "module",
