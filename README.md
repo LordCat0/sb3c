@@ -59,4 +59,10 @@ A: Whichever operating system you compiled it on, meaning a project compiled on 
 <hr />
 Q: How does its speed compare to other mods?
 <br />
-A: sb3c is not yet benchmarked well enough to know for sure, but it can consistantly match the speed of TurboWarp and/or other mods.
+A: As of December 24th 2026, sb3c scores the highest on Mistium's Scratch benchmarking (See image below).
+<br />
+<a href="https://scratchbench.mistium.com/">
+  <img src="https://i.postimg.cc/QNcnB2Xt/image.png" width="300">
+</a>
+<br />
+Site shown: https://scratchbench.mistium.com/
